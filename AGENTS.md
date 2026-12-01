@@ -302,3 +302,7 @@ The current instrument labels are Resident Frequency, Pattern Party, and Weather
 ## DSP Pressure Separate edges rollback (2026-12-01)
 
 - Reverted the Separate edges palette optimization after local A/B testing showed stutter in Separate sources with Grayscale. Restoring the previous renderer recovered smooth playback in that setup.
+
+## DSP Pressure Separate edges color-only optimization (2026-12-01)
+
+- Separate edges with Different colors prepares color stops per source per frame and composites with scalar RGB values. Grayscale retains the restored pixel loop. In a Node renderer comparison with canvas drawing stubbed, the final raster matched at one, two, and eight sources under Multiply in both color settings. Median color render time fell at each count, with no measured Grayscale slowdown. Browser frame timing remains unverified.
