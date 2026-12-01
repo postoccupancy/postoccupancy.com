@@ -298,3 +298,7 @@ The current instrument labels are Resident Frequency, Pattern Party, and Weather
 ## DSP Spectrum microphone response (2026-12-01)
 
 - Separate-source Spectrum uses a dedicated microphone FFT analyser with the shared FFT window and zero Web Audio smoothing, matching mix and oscillator FFT analysis. The renderer applies the shared Smoothing control to all spectra. Pressure retains its existing microphone waveform buffer. Live microphone comparison remains the acceptance check.
+
+## DSP Pressure Separate edges rendering (2026-12-01)
+
+- Prepare per-source color stops once per frame and reuse the RGB accumulator across pixels in Separate edges. A deterministic comparison matched the previous pixel output across 32,400 cases covering both blend and color settings, pulse modes, and zero to eight sources. Browser timing remains to be measured.
