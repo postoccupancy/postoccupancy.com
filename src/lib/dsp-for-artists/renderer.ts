@@ -129,6 +129,7 @@ class PlaneState {
   private imageData:ImageData|null=null;
   private canvas=document.createElement('canvas');
   private context:CanvasRenderingContext2D;
+  private mixedPressure = new Float64Array(0);
   private microphoneHistory=new Float32Array(48000*8);
   private microphoneWrite=0;
   private microphoneOldest=0;
@@ -143,6 +144,9 @@ class PlaneState {
   push(frame:DspAnalysisFrame,parameters:DspParameters){const dt=this.previous?Math.min(.1,Math.max(.001,(frame.timestamp-this.previous)/1000)):.05;this.previous=frame.timestamp;this.elapsed+=dt*PLANE_PLAYBACK_RATE;const target=clamp(frame.rms/.075),tau=target>this.pulseEnvelope?.045:.3;this.pulseEnvelope+=(target-this.pulseEnvelope)*(1-Math.exp(-dt/tau));if(!parameters.microphone.enabled){this.microphoneWrite=this.microphoneOldest=this.microphonePlayhead=0;this.microphoneReference=.02;return;}const microphone=frame.microphoneSamples;if(microphone?.length){if(frame.sampleRate!==this.microphoneRate){this.microphoneRate=frame.sampleRate;this.microphoneHistory=new Float32Array(Math.round(frame.sampleRate*8));this.microphoneWrite=this.microphoneOldest=this.microphonePlayhead=0;}let energy=0,peak=0;for(const sample of microphone){energy+=sample*sample;peak=Math.max(peak,Math.abs(sample));this.microphoneHistory[this.microphoneWrite%this.microphoneHistory.length]=sample;this.microphoneWrite++;if(this.microphoneWrite-this.microphoneOldest>this.microphoneHistory.length)this.microphoneOldest++;}const rms=Math.sqrt(energy/microphone.length),level=Math.max(rms*2.5,peak*.35),silent=level<.0015,envelopeTarget=silent?.02:Math.max(.006,level),envelopeTau=silent?.12:envelopeTarget>this.microphoneReference?.025:.35;this.microphoneReference+=(envelopeTarget-this.microphoneReference)*(1-Math.exp(-dt/envelopeTau));this.microphonePlayhead=this.microphoneWrite-2;}}
 
   render(parameters:DspParameters){const size=this.size,ctx=this.context,sources=this.sources(parameters);ctx.fillStyle='#fff';ctx.fillRect(0,0,size,size);if(!this.imageData)this.imageData=ctx.createImageData(size,size);const pixels=this.imageData.data,screen=parameters.rgbBlend==='screen'&&(parameters.pressureLayerColor==='mono'||parameters.palette!=='mono'),pulse=this.pulseEnvelope*parameters.rmsPulseDepth,colorPulse=parameters.rmsLuminosity?this.pulseEnvelope*parameters.colorPulseDepth:0,gain=Math.pow(10,parameters.exposure/40),states=sources.map((source,index)=>({source,color:parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette),geometry:this.geometry(source,parameters),amplitude:this.sourceAmplitude(source)})),samples=new Float32Array(states.length);let minimum=Infinity,maximum=-Infinity;
+    const sampleMixedPressure = parameters.layerSource === 'combined' && sources.length > 1
+      ? this.prepareMixedPressure(sources, states.map(state => state.geometry), parameters)
+      : null;
     const useSeparatedColors = parameters.pressureComposition === 'separated' && parameters.pressureLayerColor === 'source';
     const sourceColorStops = useSeparatedColors ? states.map(({color}) => [
       color.map(value => value * .15),
@@ -150,7 +154,7 @@ class PlaneState {
       color.map(value => value + (255 - value) * .85),
     ]) : [];
     const screenSeparatedColors = parameters.rgbBlend === 'screen';
-    for(let pixel=0;pixel<size*size;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=pressureLayerSignal(sources,index,time,parameters.layerSource,(source,at)=>this.sourceSignalAt(source,at,parameters));samples[index]=value;sum+=value;}minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
+    for(let pixel=0;pixel<size*size;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=sampleMixedPressure?sampleMixedPressure(time):this.sourceSignalAt(state.source,time,parameters);samples[index]=value;sum+=value;}minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
       }else if(parameters.pressureComposition==='organic'){let signed=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);const strength=clamp(Math.max(0,signed)*(1+colorPulse));let weight=0,red=0,green=0,blue=0;for(let layerIndex=0;layerIndex<states.length;layerIndex++){const contribution=Math.max(0,samples[layerIndex]*gain),color=states[layerIndex].color;weight+=contribution;red+=color[0]*contribution;green+=color[1]*contribution;blue+=color[2]*contribution;}const color=weight>0?[red/weight,green/weight,blue/weight]:[0,0,0];if(screen){pixels[offset]=strength*color[0];pixels[offset+1]=strength*color[1];pixels[offset+2]=strength*color[2];}else{pixels[offset]=255-strength*(255-color[0]);pixels[offset+1]=255-strength*(255-color[1]);pixels[offset+2]=255-strength*(255-color[2]);}
       } else if (useSeparatedColors) {
         let red = screenSeparatedColors ? 0 : 255;
@@ -188,6 +192,71 @@ class PlaneState {
   diagnostics(){return{range:this.compositeRange,microphoneLagSamples:Math.max(0,this.microphoneWrite-2-this.microphonePlayhead)};}
 
   private sources(parameters:DspParameters):PhysicalSource[]{const active:Array<{kind:'oscillator';oscillator:DspOscillator}|{kind:'microphone'}>=parameters.oscillators.filter(item=>item.playing).map(oscillator=>({kind:'oscillator',oscillator}));if(parameters.microphone.enabled)active.push({kind:'microphone'});return active.map((source,index)=>({...source,index,count:active.length,direction:layerDirectionDegrees(source.kind==='oscillator'?source.oscillator.direction:parameters.microphone.direction,index,active.length,parameters)}));}
+  private prepareMixedPressure(
+    sources: PhysicalSource[],
+    geometries: ReturnType<PlaneState['geometry']>[],
+    parameters: DspParameters,
+  ) {
+    const buffered: PhysicalSource[] = [];
+    const sharp: PhysicalSource[] = [];
+    for (const source of sources) {
+      if (source.kind === 'oscillator' && (source.oscillator.waveform === 'square' || source.oscillator.waveform === 'sawtooth')) {
+        sharp.push(source);
+      } else {
+        buffered.push(source);
+      }
+    }
+
+    // Sampling only pays off when multiple sources can share the buffer.
+    if (buffered.length < 2) {
+      return (time: number) => this.sumPressureSources(sources, time, parameters);
+    }
+
+    let earliest = Infinity;
+    let latest = -Infinity;
+    const edge = this.size - .5;
+    for (const geometry of geometries) {
+      const times = [
+        [.5, .5], [.5, edge], [edge, .5], [edge, edge],
+      ].map(([x, y]) => travelingWaveTime(this.elapsed, this.distanceMeters(x, y, geometry)));
+      earliest = Math.min(earliest, ...times);
+      latest = Math.max(latest, geometry.radial ? this.elapsed : Math.max(...times));
+    }
+
+    // Align the oversampled grid to microphone sample boundaries when a mic is present.
+    const rate = this.microphoneRate * Math.ceil(384000 / this.microphoneRate);
+    const first = Math.floor((earliest - this.elapsed) * rate) - 1;
+    const length = Math.ceil((latest - this.elapsed) * rate) - first + 2;
+    if (this.mixedPressure.length < length) this.mixedPressure = new Float64Array(length);
+    const values = this.mixedPressure;
+    const start = this.elapsed + first / rate;
+    for (let index = 0; index < length; index++) {
+      values[index] = this.sumPressureSources(buffered, start + index / rate, parameters);
+    }
+
+    // Do not interpolate across the abrupt start or end of available mic history.
+    const hasMic = parameters.microphone.enabled;
+    const micStart = this.elapsed + (this.microphoneOldest - this.microphonePlayhead) / this.microphoneRate;
+    const micEnd = this.elapsed + (this.microphoneWrite - 1 - this.microphonePlayhead) / this.microphoneRate;
+    const step = 1 / rate;
+    return (time: number) => {
+      const position = (time - start) * rate;
+      const left = Math.floor(position);
+      if (left < 0 || left + 1 >= length ||
+          (hasMic && (Math.abs(time - micStart) <= step || Math.abs(time - micEnd) <= step))) {
+        return this.sumPressureSources(sources, time, parameters);
+      }
+      const mixed = values[left] + (values[left + 1] - values[left]) * (position - left);
+      return mixed + this.sumPressureSources(sharp, time, parameters);
+    };
+  }
+
+  private sumPressureSources(sources: PhysicalSource[], time: number, parameters: DspParameters) {
+    let mixed = 0;
+    for (const source of sources) mixed += this.sourceSignalAt(source, time, parameters);
+    return mixed;
+  }
+
   private sourceAmplitude(source:PhysicalSource){return source.kind==='oscillator' ? .35*Math.pow(10,source.oscillator.levelDb/20) : Math.max(.006,this.microphoneReference);}
   private sourceSignalAt(source:PhysicalSource,time:number,parameters:DspParameters){if(source.kind==='oscillator')return this.sourceAmplitude(source)*oscillatorPressure(source.oscillator.waveform,source.oscillator.frequency,time,source.oscillator.phase*Math.PI/180);const position=this.microphonePlayhead+(time-this.elapsed)*this.microphoneRate,left=Math.floor(position),fraction=position-left;if(left<this.microphoneOldest||left+1>=this.microphoneWrite)return 0;const sample=this.microphoneHistory[left%this.microphoneHistory.length]+(this.microphoneHistory[(left+1)%this.microphoneHistory.length]-this.microphoneHistory[left%this.microphoneHistory.length])*fraction;return sample*parameters.microphone.visualInfluence;}
   private geometry(source:PhysicalSource,parameters:DspParameters){const radians=source.direction*Math.PI/180,dx=Math.cos(radians),dy=Math.sin(radians),corner=this.size*Math.SQRT2/2,origin=layerOrigin(source.index,source.count,parameters),sourceX=this.size/2+origin.x/570*this.size,sourceY=this.size/2+origin.y/570*this.size;return{dx,dy,corner,radial:parameters.waveGeometry==='radial',sourceX,sourceY};}

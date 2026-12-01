@@ -306,3 +306,7 @@ The current instrument labels are Resident Frequency, Pattern Party, and Weather
 ## DSP Pressure Separate edges color-only optimization (2026-12-01)
 
 - Separate edges with Different colors prepares color stops per source per frame and composites with scalar RGB values. Grayscale retains the restored pixel loop. In a Node renderer comparison with canvas drawing stubbed, the final raster matched at one, two, and eight sources under Multiply in both color settings. Median color render time fell at each count, with no measured Grayscale slowdown. Browser frame timing remains unverified.
+
+## DSP Pressure shared mix buffer (2026-12-01)
+
+- Combined output shares an oversampled pressure buffer across layer delays when at least two sources can use it. Square and sawtooth oscillators and microphone history boundaries retain exact sampling. CPU-only renderer comparisons at 80×80 showed lower cost with eight oscillators and microphone and at most one RGB level of drift in the tested frames. Browser frame pacing remains to be tested.
