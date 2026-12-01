@@ -114,21 +114,7 @@ export function virtualListenerDistanceMeters(directionDegrees:number){return di
 export function modeledOscillatorPressureAtListener(source:DspOscillator,time:number,angleOffset=0){const delay=virtualListenerDistanceMeters(source.direction+angleOffset)/SOUND_SPEED_METERS_PER_SECOND,level=.35*Math.pow(10,source.levelDb/20);return level*oscillatorPressure(source.waveform,source.frequency,time-delay,source.phase*Math.PI/180);}
 export function combineSpectrumIntensities(values:ArrayLike<number>,blend:DspParameters['amplitudeBlend'],blendAmount:number){if(!values.length)return 0;let sum=0,maximum=0,product=1,active=0;for(let index=0;index<values.length;index++){const value=values[index];maximum=Math.max(maximum,value);if(value>1e-4){sum+=value;product*=value;active++;}}const added=active?sum/active:0,multiplied=active?Math.pow(product,1/active):0;if(blend==='add')return added;if(blend==='maximum')return maximum;if(blend==='blend')return added*(1-blendAmount)+multiplied*blendAmount;return multiplied;}
 export function pressureLayerSignal<T>(sources:readonly T[],layerIndex:number,delayedTime:number,layerSource:DspParameters['layerSource'],signalAt:(source:T,time:number)=>number){if(layerSource==='separate')return sources[layerIndex]===undefined?0:signalAt(sources[layerIndex],delayedTime);let mixed=0;for(const source of sources)mixed+=signalAt(source,delayedTime);return mixed;}
-function separatedPressureStops(sourceColor: readonly number[]) {
-  const midpoint = [sourceColor[0] ?? 0, sourceColor[1] ?? 0, sourceColor[2] ?? 0];
-  const negative = midpoint.map(value => value * .15);
-  const positive = midpoint.map(value => value + (255 - value) * .85);
-  return [negative, midpoint, positive];
-}
-
-export function separatedPressureColor(signedPressure: number, sourceColor: readonly number[], monochrome: boolean) {
-  const intensity = (clamp(signedPressure, -1, 1) + 1) / 2;
-  if (monochrome) {
-    const value = 255 * intensity;
-    return [value, value, value];
-  }
-  return colorAt(separatedPressureStops(sourceColor), intensity);
-}
+export function separatedPressureColor(signedPressure:number,sourceColor:readonly number[],monochrome:boolean){const intensity=(clamp(signedPressure,-1,1)+1)/2;if(monochrome){const value=255*intensity;return[value,value,value];}const midpoint=[sourceColor[0]??0,sourceColor[1]??0,sourceColor[2]??0],negative=midpoint.map(value=>value*.15),positive=midpoint.map(value=>value+(255-value)*.85);return colorAt([negative,midpoint,positive],intensity);}
 function compositeSeparatedPressureColor(result:number[],color:readonly number[],blend:DspParameters['rgbBlend']){for(let channel=0;channel<3;channel++){const layer=color[channel]??0;result[channel]=blend==='screen'?255-(255-result[channel])*(255-layer)/255:result[channel]*layer/255;}return result;}
 export function compositeSeparatedPressureColors(colors:readonly(readonly number[])[],blend:DspParameters['rgbBlend']){const result=blend==='screen'?[0,0,0]:[255,255,255];for(const color of colors)compositeSeparatedPressureColor(result,color,blend);return result;}
 export function monochromeSourceLuminance(identity:string){const numbered=identity.match(/(?:oscillator|electric-sea)-(\d+)$/),levels=[32,80,128,176,224,56,104,152];if(numbered)return levels[(Number(numbered[1])-1)%levels.length];let hash=2166136261;for(let index=0;index<identity.length;index++){hash^=identity.charCodeAt(index);hash=Math.imul(hash,16777619);}return 32+(hash>>>0)%193;}
@@ -157,43 +143,9 @@ class PlaneState {
   push(frame:DspAnalysisFrame,parameters:DspParameters){const dt=this.previous?Math.min(.1,Math.max(.001,(frame.timestamp-this.previous)/1000)):.05;this.previous=frame.timestamp;this.elapsed+=dt*PLANE_PLAYBACK_RATE;const target=clamp(frame.rms/.075),tau=target>this.pulseEnvelope?.045:.3;this.pulseEnvelope+=(target-this.pulseEnvelope)*(1-Math.exp(-dt/tau));if(!parameters.microphone.enabled){this.microphoneWrite=this.microphoneOldest=this.microphonePlayhead=0;this.microphoneReference=.02;return;}const microphone=frame.microphoneSamples;if(microphone?.length){if(frame.sampleRate!==this.microphoneRate){this.microphoneRate=frame.sampleRate;this.microphoneHistory=new Float32Array(Math.round(frame.sampleRate*8));this.microphoneWrite=this.microphoneOldest=this.microphonePlayhead=0;}let energy=0,peak=0;for(const sample of microphone){energy+=sample*sample;peak=Math.max(peak,Math.abs(sample));this.microphoneHistory[this.microphoneWrite%this.microphoneHistory.length]=sample;this.microphoneWrite++;if(this.microphoneWrite-this.microphoneOldest>this.microphoneHistory.length)this.microphoneOldest++;}const rms=Math.sqrt(energy/microphone.length),level=Math.max(rms*2.5,peak*.35),silent=level<.0015,envelopeTarget=silent?.02:Math.max(.006,level),envelopeTau=silent?.12:envelopeTarget>this.microphoneReference?.025:.35;this.microphoneReference+=(envelopeTarget-this.microphoneReference)*(1-Math.exp(-dt/envelopeTau));this.microphonePlayhead=this.microphoneWrite-2;}}
 
   render(parameters:DspParameters){const size=this.size,ctx=this.context,sources=this.sources(parameters);ctx.fillStyle='#fff';ctx.fillRect(0,0,size,size);if(!this.imageData)this.imageData=ctx.createImageData(size,size);const pixels=this.imageData.data,screen=parameters.rgbBlend==='screen'&&(parameters.pressureLayerColor==='mono'||parameters.palette!=='mono'),pulse=this.pulseEnvelope*parameters.rmsPulseDepth,colorPulse=parameters.rmsLuminosity?this.pulseEnvelope*parameters.colorPulseDepth:0,gain=Math.pow(10,parameters.exposure/40),states=sources.map((source,index)=>({source,color:parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette),geometry:this.geometry(source,parameters),amplitude:this.sourceAmplitude(source)})),samples=new Float32Array(states.length);let minimum=Infinity,maximum=-Infinity;
-    const monochrome = parameters.pressureLayerColor === 'mono';
-    const separatedStops = parameters.pressureComposition === 'separated' && !monochrome
-      ? states.map(state => separatedPressureStops(state.color))
-      : [];
-    const separatedRgb = [0, 0, 0];
-    const separatedScreen = parameters.rgbBlend === 'screen';
     for(let pixel=0;pixel<size*size;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=pressureLayerSignal(sources,index,time,parameters.layerSource,(source,at)=>this.sourceSignalAt(source,at,parameters));samples[index]=value;sum+=value;}minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
       }else if(parameters.pressureComposition==='organic'){let signed=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);const strength=clamp(Math.max(0,signed)*(1+colorPulse));let weight=0,red=0,green=0,blue=0;for(let layerIndex=0;layerIndex<states.length;layerIndex++){const contribution=Math.max(0,samples[layerIndex]*gain),color=states[layerIndex].color;weight+=contribution;red+=color[0]*contribution;green+=color[1]*contribution;blue+=color[2]*contribution;}const color=weight>0?[red/weight,green/weight,blue/weight]:[0,0,0];if(screen){pixels[offset]=strength*color[0];pixels[offset+1]=strength*color[1];pixels[offset+2]=strength*color[2];}else{pixels[offset]=255-strength*(255-color[0]);pixels[offset+1]=255-strength*(255-color[1]);pixels[offset+2]=255-strength*(255-color[2]);}
-      }else{
-        separatedRgb.fill(separatedScreen ? 0 : 255);
-        for (let layerIndex = 0; layerIndex < states.length; layerIndex++) {
-          let signed = clamp(samples[layerIndex] * gain, -1, 1);
-          if (parameters.rmsPulse === 'thickness') signed = Math.sign(signed) * (1 - Math.pow(1 - Math.abs(signed), 1 + pulse));
-          else if (parameters.rmsPulse === 'opacity') signed = clamp(signed * (1 + pulse), -1, 1);
-          if (colorPulse) signed = clamp(signed * (1 + colorPulse), -1, 1);
-          const intensity = (signed + 1) / 2;
-          const grayscale = 255 * intensity;
-          const position = intensity * .999999 * 2;
-          const index = Math.floor(position);
-          const fraction = position - index;
-          const stops = separatedStops[layerIndex];
-          for (let channel = 0; channel < 3; channel++) {
-            const value = stops
-              ? Math.round(stops[index][channel] + (stops[index + 1][channel] - stops[index][channel]) * fraction)
-              : grayscale;
-            const current = separatedRgb[channel];
-            separatedRgb[channel] = separatedScreen
-              ? 255 - (255 - current) * (255 - value) / 255
-              : current * value / 255;
-          }
-        }
-        pixels[offset] = separatedRgb[0];
-        pixels[offset + 1] = separatedRgb[1];
-        pixels[offset + 2] = separatedRgb[2];
-      }
-      pixels[offset+3]=255;
-    }
+      }else{const color=parameters.rgbBlend==='screen'?[0,0,0]:[255,255,255];for(let layerIndex=0;layerIndex<states.length;layerIndex++){const state=states[layerIndex];let signed=clamp(samples[layerIndex]*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);if(colorPulse)signed=clamp(signed*(1+colorPulse),-1,1);compositeSeparatedPressureColor(color,separatedPressureColor(signed,state.color,parameters.pressureLayerColor==='mono'),parameters.rgbBlend);}pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];}pixels[offset+3]=255;}
     this.compositeRange=states.length?[minimum,maximum]:[0,0];ctx.putImageData(this.imageData,0,0);return this.canvas;}
 
   diagnostics(){return{range:this.compositeRange,microphoneLagSamples:Math.max(0,this.microphoneWrite-2-this.microphonePlayhead)};}
