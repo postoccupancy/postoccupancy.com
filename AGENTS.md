@@ -310,3 +310,7 @@ The current instrument labels are Resident Frequency, Pattern Party, and Weather
 ## DSP Pressure shared mix buffer (2026-12-01)
 
 - Combined output shares an oversampled pressure buffer across layer delays when at least two sources can use it. Square and sawtooth oscillators and microphone history boundaries retain exact sampling. CPU-only renderer comparisons at 80×80 showed lower cost with eight oscillators and microphone and at most one RGB level of drift in the tested frames. Browser frame pacing remains to be tested.
+
+## DSP Spectrum quiet-value exclusion (2026-12-01)
+
+- Spectrum defaults to including all layer values. A shared control can exclude values below 0.0001 from Add and Multiply and their interpolation in Blend. Maximum bypasses the preference. The preference persists with lesson settings and share links.

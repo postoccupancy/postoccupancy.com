@@ -8,7 +8,7 @@ export interface DspMicrophone { enabled:boolean;gainDb:number;visualInfluence:n
 export interface DspParameters {
  oscillators:DspOscillator[];microphone:DspMicrophone;monitorMuted:boolean;
  analysis:'fft'|'cwt';spectrum:'raw'|'relative';frequencyAxis:'log'|'linear';fftSize:number;cwtCycles:number;cwtAverage:number;harmonicMarkers:boolean;fixedDb:boolean;dbFloor:number;dbCeiling:number;
- mode:DspMode;amplitudeBlend:'multiply'|'add'|'maximum'|'blend';rgbBlend:'multiply'|'screen';blendAmount:number;radialExtent:number;radialSourceRadius:number;
+ mode:DspMode;amplitudeBlend:'multiply'|'add'|'maximum'|'blend';excludeQuietSpectrumValues:boolean;rgbBlend:'multiply'|'screen';blendAmount:number;radialExtent:number;radialSourceRadius:number;
  waveGeometry:'linear'|'radial';layerLayout:'line'|'circle';layerSource:'separate'|'combined';pressureComposition:'separated'|'organic'|'combined';pressureLayerColor:'source'|'mono';layoutRadius:number;layerRotation:'none'|'even'|'fixed';angleStep:number;angleOffset:number;xSpacing:number;ySpacing:number;
  palette:'spectral'|'mineral'|'temperature'|'mono';rmsPulse:'off'|'thickness'|'opacity';rmsPulseDepth:number;rmsLuminosity:boolean;colorPulseDepth:number;pressureChroma:number;
  exposure:number;gate:number;adaptive:boolean;adaptation:number;contrast:number;response:number;persistence:number;diffusion:number;background:number;
@@ -17,7 +17,7 @@ export const oscillator=(id:string,frequency:number,direction=0):DspOscillator=>
 export const baseParameters:DspParameters={
  oscillators:[oscillator('oscillator-1',110,0)],microphone:{enabled:false,gainDb:0,visualInfluence:1.5,cutoff:12000,direction:0,analyzing:true,monitoring:false},monitorMuted:true,
  analysis:'fft',spectrum:'raw',frequencyAxis:'log',fftSize:2048,cwtCycles:6,cwtAverage:120,harmonicMarkers:false,fixedDb:false,dbFloor:-90,dbCeiling:-15,
- mode:'stripes',amplitudeBlend:'multiply',rgbBlend:'multiply',blendAmount:.5,radialExtent:400,radialSourceRadius:1,waveGeometry:'linear',layerLayout:'line',layerSource:'separate',pressureComposition:'separated',pressureLayerColor:'source',layoutRadius:400,layerRotation:'none',angleStep:60,angleOffset:0,xSpacing:120,ySpacing:0,
+ mode:'stripes',amplitudeBlend:'multiply',excludeQuietSpectrumValues:false,rgbBlend:'multiply',blendAmount:.5,radialExtent:400,radialSourceRadius:1,waveGeometry:'linear',layerLayout:'line',layerSource:'separate',pressureComposition:'separated',pressureLayerColor:'source',layoutRadius:400,layerRotation:'none',angleStep:60,angleOffset:0,xSpacing:120,ySpacing:0,
  palette:'spectral',rmsPulse:'off',rmsPulseDepth:2,rmsLuminosity:false,colorPulseDepth:2,pressureChroma:1.5,exposure:25,gate:0,adaptive:false,adaptation:.5,contrast:1,response:0,persistence:0,diffusion:0,background:.08,
 };
 export interface Lesson {slug:LessonSlug;number:number;title:string;summary:string;defaults:Partial<DspParameters>;exercises:string[]}
