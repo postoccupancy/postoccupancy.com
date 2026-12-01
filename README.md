@@ -1,5 +1,16 @@
 # Post Occupancy
 
+To choose the homepage, change only `homepage` in `src/content/site.ts`:
+
+```ts
+export const homepage = '/lab/dsp-for-artists';
+```
+
+Use the existing page's canonical path, such as `/nodes/indoor-sky` or
+`/instruments/wave-interference`, not `/`. Visiting `/` (including the site title
+and Return home links) temporarily redirects there. Page URLs and navigation stay
+unchanged; rebuild/redeploy after changing the value.
+
 A minimal Next.js App Router, React, TypeScript, and MUI site for documentation and interactive applications. The shell takes its layout cues from the Devias documentation site and the local v6 documentation navigation, with a full-height, collapsible sidebar and no top app bar.
 
 ## Run locally
@@ -61,18 +72,17 @@ Viewport mode removes the article header, breadcrumbs, width limit, and padding.
 
 DSP for Artists contains a local MDX + React example. The two node pages display live router data. Electric Sea contains the router interface, Spectral Visualizer provides a selectable signal dashboard, Microphone Visualizer analyzes local microphone input, Resident Frequency adapts the live Pi voice controls, and Pattern Party runs the Moiré sketch; other pages remain placeholders. Supabase is not yet integrated.
 
-### DSP for Artists Spectrum blending
-
-Spectrum combines normalized spectral intensities before applying its color palette. The same calculation is used for Separate sources and Combined output; only the analyzer data differs. These controls are signal-domain operations, not CSS pixel compositing:
-
-- **Add** uses the arithmetic mean of layers with spectral energy at that pixel. Empty layers are neutral, repeated layers retain their intensity, and adding voices cannot drive the whole field to the top of the palette. This is intentionally not CSS additive or `plus-lighter` compositing, which sums already-colored pixels and can saturate.
-- **Multiply** uses the geometric mean of layers with spectral energy at that pixel. Empty layers are neutral and overlapping layers retain their relative contrast without exponentially darkening as oscillator count rises. This differs from CSS `mix-blend-mode: multiply`, which directly multiplies already-colored RGB channels and uses white as its neutral color.
-- **Maximum** selects the strongest layer intensity at each pixel. CSS has no equivalent standard blend mode.
-- **Blend** linearly interpolates between the Add and Multiply scalar results using Blend amount. CSS has no equivalent single blend mode.
-
-Exposure, gate, adaptive gain, contrast, smoothing, and persistence are applied to each analyzer through the shared spectral pipeline before blending. Add and Multiply normalize only across layers that contain energy at the current pixel, so oscillator count alone does not reduce an existing layer or saturate the canvas.
-
 ## Live node dashboards
+
+### Connecting without venue internet
+
+Run this site locally and connect the computer to the Pi by Ethernet (directly or through a switch), or join the Pi's local Wi-Fi access point. Internet access is not required, but the computer must have a working network route to the Pi.
+
+Open **Settings > General > Electric Sea connection**, enter the address that opens Electric Sea on the Pi, and choose **Connect to router**. For example, `https://10.0.0.1:3000` becomes `wss://10.0.0.1:3000`; use the Pi's actual address for your network. The choice is saved in this browser and reloads the page, stopping active audio and MIDI. All pages then share the selected router, and Pi application links follow that address.
+
+For a local certificate, open the Pi's HTTPS page first and accept its certificate if prompted. Allow local network access if the browser asks. HTTPS pages require a secure (`wss://`) router; a locally served HTTP site also accepts `ws://` for routers that serve plain WebSockets. The Pi's documented router uses HTTPS/WSS on port 3000. A fully offline venue also requires serving this site locally; changing the router address does not make the hosted website available offline.
+
+**Use default router** removes the browser override and restores `NEXT_PUBLIC_SIGNAL_ROUTER_URL`, or `wss://rf.postoccupancy.com` when that variable is unset. The environment variable remains available as a deployment default and requires restarting/rebuilding Next.js when changed. The site does not guess network addresses or modify Pi configuration.
 
 Open `/` for the combined Signals dashboard. The former `/nodes/electric-sky` and `/nodes/indoor-sky` routes redirect there. A single `RouterProvider` in the root providers opens `wss://rf.postoccupancy.com` and survives navigation between all pages. Set `NEXT_PUBLIC_SIGNAL_ROUTER_URL` in `.env.local` to override that address, then restart/rebuild Next.js. Each browser tab has its own connection.
 
@@ -189,3 +199,7 @@ Continue writing ordinary **Markdown** below the component.
 The MDX document is compiled at build time. `WaveExplorer` has `'use client'` because it uses React state and event handlers; the MDX document and route can remain server components. Props supplied in MDX set the component's initial state. The example draws a sine wave as SVG and needs no audio permission or external service.
 
 `next.config.ts` enables the official `@next/mdx` integration, and `src/mdx-components.tsx` maps Markdown elements to MUI components. The page already supplies its H1, so start article sections with `##`. To use this pattern elsewhere, create another `.mdx` document and import it inside that route's `DocsPage`.
+
+### DSP for Artists Spectrum blending
+
+Add and Multiply use the arithmetic and geometric means of the layer intensities at each pixel. Maximum selects the strongest layer. Blend interpolates between Add and Multiply. Enable **Exclude values below 0.0001** to omit quiet values from the two means. It defaults to off. Separate sources uses a spectrum per source, while Combined output feeds the same mixed spectrum to every layer.
