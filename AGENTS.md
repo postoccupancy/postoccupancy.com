@@ -294,3 +294,7 @@ The current instrument labels are Resident Frequency, Pattern Party, and Weather
 - Allocated environmental voices contribute independently smoothed frequency/amplitude peaks to one shared FFT spectrum. The unchanged original FFT renderer repeats that spectrum through Maximum Voices layers, exactly as manual mode repeats its shared microphone spectrum through Number of Layers.
 - Environmental amplitude follows the checked-in SuperCollider base formula: `clamp(0.18 * confidence, 0.015, 0.22) / eligibleDeviceVoices^0.35`. SC-only sensor gain, mute, master volume, confidence threshold, and selection hysteresis are unavailable in `resident_voices` and are intentionally not inferred. Electric Sea Exposure uses the same additive sensitivity scale as the manual analysis path, centered at the existing default, rather than post-render brightness gain.
 - FFT Add, Multiply, Maximum, and Blend use the exact `main` formulas for both inputs, including geometric-mean Multiply and layer averaging. Frequency/amplitude transitions use the checked-in SC smoothing constants (0.18 s / 0.35 s). No Electric Sea-specific direction, origin, blend, or brightness rule remains.
+
+## DSP Spectrum microphone response (2026-12-01)
+
+- Separate-source Spectrum uses a dedicated microphone FFT analyser with the shared FFT window and zero Web Audio smoothing, matching mix and oscillator FFT analysis. The renderer applies the shared Smoothing control to all spectra. Pressure retains its existing microphone waveform buffer. Live microphone comparison remains the acceptance check.

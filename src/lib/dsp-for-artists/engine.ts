@@ -97,6 +97,7 @@ export class DspEngine implements DspEngineContract {
   private microphoneFilter: BiquadFilterNode | null = null;
   private microphoneGain: GainNode | null = null;
   private microphoneAnalyser: AnalyserNode | null = null;
+  private microphoneFftAnalyser: AnalyserNode | null = null;
   private microphoneFftData = new Float32Array(0);
   private microphoneCapture: AudioWorkletNode | null = null;
   private microphoneCaptureSink: GainNode | null = null;
@@ -136,6 +137,9 @@ export class DspEngine implements DspEngineContract {
       this.analyser.fftSize = parameters.fftSize;
       this.fftData = new Float32Array(this.analyser.frequencyBinCount);
     }
+    if (fftChanged && this.microphoneFftAnalyser) {
+      this.microphoneFftAnalyser.fftSize = parameters.fftSize;
+    }
     if (cwtChanged) this.cwtKernels = null;
     this.syncVoices();
     this.syncInputRouting();
@@ -169,10 +173,16 @@ export class DspEngine implements DspEngineContract {
         this.microphoneGain = this.context!.createGain();
         this.microphoneAnalyser = this.context!.createAnalyser();
         this.microphoneAnalyser.fftSize = 8192;
+        this.microphoneFftAnalyser = this.context!.createAnalyser();
+        this.microphoneFftAnalyser.fftSize = this.parameters.fftSize;
+        this.microphoneFftAnalyser.smoothingTimeConstant = 0;
+        this.microphoneFftAnalyser.minDecibels = -120;
+        this.microphoneFftAnalyser.maxDecibels = 0;
         const channel=Math.max(0,Math.min(31,Math.round(options.channel??0)));
         if(options.channel!==undefined){this.microphoneSplitter=this.context!.createChannelSplitter(Math.max(2,channel+1));this.microphoneSource.connect(this.microphoneSplitter);this.microphoneSplitter.connect(this.microphoneFilter,channel,0);}else this.microphoneSource.connect(this.microphoneFilter);
         this.microphoneFilter.connect(this.microphoneGain);
         this.microphoneGain.connect(this.microphoneAnalyser);
+        this.microphoneGain.connect(this.microphoneFftAnalyser);
         await this.installMicrophoneCapture();
       }
       await this.context!.resume();
@@ -202,6 +212,7 @@ export class DspEngine implements DspEngineContract {
     this.microphoneFilter = null;
     this.microphoneGain = null;
     this.microphoneAnalyser = null;
+    this.microphoneFftAnalyser = null;
     this.microphoneFftData = new Float32Array(0);
     if(this.microphoneCapture)this.microphoneCapture.port.onmessage=null;
     this.microphoneCapture?.disconnect();
@@ -361,7 +372,14 @@ export class DspEngine implements DspEngineContract {
     const fftBandsDb = this.fftBands(fftBinsDb);
     const sourceFftBandsDb:Record<string,Float32Array<ArrayBuffer>>={};
     for(const[id,voice]of this.voices){if(voice.fftData.length!==voice.analyser.frequencyBinCount)voice.fftData=new Float32Array(voice.analyser.frequencyBinCount);voice.analyser.getFloatFrequencyData(voice.fftData);sourceFftBandsDb[id]=this.fftBands(voice.fftData,voice.analyser.fftSize);}
-    if(this.microphoneEnabledRuntime&&this.microphoneAnalyser){if(this.microphoneFftData.length!==this.microphoneAnalyser.frequencyBinCount)this.microphoneFftData=new Float32Array(this.microphoneAnalyser.frequencyBinCount);this.microphoneAnalyser.getFloatFrequencyData(this.microphoneFftData);sourceFftBandsDb.microphone=this.fftBands(this.microphoneFftData,this.microphoneAnalyser.fftSize);}
+    const microphoneFftAnalyser = this.microphoneFftAnalyser;
+    if (this.microphoneEnabledRuntime && microphoneFftAnalyser) {
+      if (this.microphoneFftData.length !== microphoneFftAnalyser.frequencyBinCount) {
+        this.microphoneFftData = new Float32Array(microphoneFftAnalyser.frequencyBinCount);
+      }
+      microphoneFftAnalyser.getFloatFrequencyData(this.microphoneFftData);
+      sourceFftBandsDb.microphone = this.fftBands(this.microphoneFftData, microphoneFftAnalyser.fftSize);
+    }
     let cwtBandsDb: Float32Array<ArrayBuffer> | undefined;
     if (this.parameters.analysis === 'cwt') cwtBandsDb = this.cwtBands();
     let energy = 0;
