@@ -32,3 +32,7 @@ This is a Next.js App Router, React, TypeScript, MUI, Emotion, and MDX site for 
 - Node version is in `.nvmrc` (currently 22). Use npm with `package-lock.json`; dev/preview run on **3001** (local 3000 is reserved); Playwright uses **3100**.
 - Verify relevant changes with `npm run lint`, `npm run typecheck`, `npm run build`, and targeted `npm run test:e2e` as appropriate. Browser tests must not publish to the production router. Check `package.json` for current scripts and versions.
 - Keep this file **short and stable**. Do not append commit logs, test results, or feature history to `AGENTS.md`. For durable architectural changes update the relevant `agent-notes/` topic; for ordinary changes, Git commits/PR descriptions are the history. Use `agent-notes/HISTORY-2026.md` only to consult preserved historical implementation notes, not as current instructions.
+
+## Branch integration
+
+- Integrated the DSP and Wave Interference feature branch with the current LAN router selection. See `agent-notes/DSP-FOR-ARTISTS.md` for the December renderer changes. Integrated preview testing is pending.

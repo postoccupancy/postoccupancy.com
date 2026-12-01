@@ -199,3 +199,7 @@ Continue writing ordinary **Markdown** below the component.
 The MDX document is compiled at build time. `WaveExplorer` has `'use client'` because it uses React state and event handlers; the MDX document and route can remain server components. Props supplied in MDX set the component's initial state. The example draws a sine wave as SVG and needs no audio permission or external service.
 
 `next.config.ts` enables the official `@next/mdx` integration, and `src/mdx-components.tsx` maps Markdown elements to MUI components. The page already supplies its H1, so start article sections with `##`. To use this pattern elsewhere, create another `.mdx` document and import it inside that route's `DocsPage`.
+
+### DSP for Artists Spectrum blending
+
+Add and Multiply use the arithmetic and geometric means of the layer intensities at each pixel. Maximum selects the strongest layer. Blend interpolates between Add and Multiply. Enable **Exclude values below 0.0001** to omit quiet values from the two means. It defaults to off. Separate sources uses a spectrum per source, while Combined output feeds the same mixed spectrum to every layer.

@@ -45,3 +45,23 @@ Core principles: one persistent workshop audio engine and canvas host across les
 - No router protocol, signal analysis, SuperCollider, Wave Interference, MIDI output, renderer, preset, or exercise behavior changed. Phase 2A validation passed lint (only the three pre-existing copied-fixture warnings), TypeScript, production build, and all 33 focused DSP/source browser tests.
 - Phase 2A lifecycle correction: each observed stream expires independently after 30 seconds without `resident_voices`, releasing its allocation while other streams continue. Timers and snapshots clear on stop/disconnect. `RouterClient.acquireResidentSubscription()` now reference-counts consumers and replays the unchanged boolean subscription after reconnect, so leaving DSP cannot disable another resident-voice consumer. Electric Sea oscillators retain slot IDs and expose their composite upstream identity in optional `sourceVoiceKey` metadata. Focused stale, overlapping-owner, resident-voices regression, manual-mode, cleanup, and muted-monitor checks passed; TypeScript and the production build also passed.
 - DSP rendering performance correction caps FFT/plane internal rasters at 480×480 while preserving CSS display size and high-quality scaling. FFT pixel-to-band geometry is cached until size/layout/axis/source geometry changes, and raw/low/mid/high channels now share one base spectral/relative transform per frame before channel masks and diffusion. Audio analysis, visual controls, and output semantics are unchanged.
+
+## DSP Spectrum microphone response (2026-12-01)
+
+- Separate-source Spectrum uses a dedicated microphone FFT analyser with the shared FFT window and zero Web Audio smoothing, matching mix and oscillator FFT analysis. The renderer applies the shared Smoothing control to all spectra. Pressure retains its existing microphone waveform buffer. Live microphone comparison remains the acceptance check.
+
+## DSP Pressure Separate edges rollback (2026-12-01)
+
+- Reverted the Separate edges palette optimization after local A/B testing showed stutter in Separate sources with Grayscale. Restoring the previous renderer recovered smooth playback in that setup.
+
+## DSP Pressure Separate edges color-only optimization (2026-12-01)
+
+- Separate edges with Different colors prepares color stops per source per frame and composites with scalar RGB values. Grayscale retains the restored pixel loop. In a Node renderer comparison with canvas drawing stubbed, the final raster matched at one, two, and eight sources under Multiply in both color settings. Median color render time fell at each count, with no measured Grayscale slowdown. Browser frame timing remains unverified.
+
+## DSP Pressure shared mix buffer (2026-12-01)
+
+- Combined output shares an oversampled pressure buffer across layer delays when at least two sources can use it. Square and sawtooth oscillators and microphone history boundaries retain exact sampling. CPU-only renderer comparisons at 80×80 showed lower cost with eight oscillators and microphone and at most one RGB level of drift in the tested frames. Browser frame pacing remains to be tested.
+
+## DSP Spectrum quiet-value exclusion (2026-12-01)
+
+- Spectrum defaults to including all layer values. A shared control can exclude values below 0.0001 from Add and Multiply and their interpolation in Blend. Maximum bypasses the preference. The preference persists with lesson settings and share links.
