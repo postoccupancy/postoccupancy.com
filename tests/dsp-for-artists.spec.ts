@@ -292,26 +292,34 @@ test('Electric Sea Mic substitution keeps other slot assignments and reserves th
   await setOscillatorCount(page,3);
   await selectSegment(page,'Input: Electric Sea');
   const send=(confidence:number)=>socket.send(JSON.stringify({type:'resident_voices',device:'stream-a',ready:true,voices:[
-    {id:11,active:true,frequencyHz:.05,confidence},
+    {id:11,active:true,frequencyHz:confidence===1?.05:.08,confidence},
     {id:22,active:true,frequencyHz:.1,confidence:.7},
     {id:33,active:true,frequencyHz:.2,confidence:.6},
   ]}));
   send(1);
   const first=await expand(page,'oscillator-1'),third=await expand(page,'oscillator-3');
-  await expect(first.getByText('Voice ID stream-a::11')).toBeVisible();
-  await expect(first.getByText('Level -9.0 dB (confidence-derived)')).toBeVisible();
-  await expect(first.getByLabel('Level precise value')).toHaveCount(0);
-  await expect(third.getByText('Voice ID stream-a::33')).toBeVisible();
+  await expect(first.getByText('stream-a::11')).toBeVisible();
+  await expect(first.getByLabel('Level precise value')).toHaveValue('-9');
+  await expect(first.getByRole('slider',{name:'Frequency',exact:true})).toBeDisabled();
+  await expect(first.getByRole('slider',{name:'Level',exact:true})).toBeDisabled();
+  await expect(first.getByLabel('Level precise value')).toHaveAttribute('readonly','');
+  const levelPosition=await first.getByRole('slider',{name:'Level',exact:true}).inputValue();
+  const frequencyPosition=await first.getByRole('slider',{name:'Frequency',exact:true}).inputValue();
+  const frequencyValue=await first.getByLabel('Frequency precise value').inputValue();
+  await expect(third.getByText('stream-a::33')).toBeVisible();
 
   const second=await selectMicSlot(page,2);
   await expect(second.getByText('Microphone connected')).toBeVisible();
-  await expect(page.getByText('Voice ID stream-a::22')).toHaveCount(0);
+  await expect(page.getByText('stream-a::22')).toHaveCount(0);
   send(.5);
-  await expect(first.getByText('Level -15.0 dB (confidence-derived)')).toBeVisible();
-  await expect(first.getByText('Voice ID stream-a::11')).toBeVisible();
-  await expect(third.getByText('Voice ID stream-a::33')).toBeVisible();
-  await second.getByRole('button',{name:'Source: Electric Sea voice'}).click();
-  await expect(second.getByText('Voice ID stream-a::22')).toBeVisible();
+  await expect(first.getByLabel('Level precise value')).toHaveValue('-15.02');
+  await expect(first.getByRole('slider',{name:'Level',exact:true})).not.toHaveValue(levelPosition);
+  await expect(first.getByRole('slider',{name:'Frequency',exact:true})).not.toHaveValue(frequencyPosition);
+  await expect(first.getByLabel('Frequency precise value')).not.toHaveValue(frequencyValue);
+  await expect(first.getByText('stream-a::11')).toBeVisible();
+  await expect(third.getByText('stream-a::33')).toBeVisible();
+  await second.getByRole('button',{name:'Source: Voice'}).click();
+  await expect(second.getByText('stream-a::22')).toBeVisible();
   await expect.poll(async()=>(await metrics(page)).trackStops).toBe(1);
 });
 
