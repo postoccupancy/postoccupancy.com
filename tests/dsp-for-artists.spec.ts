@@ -297,7 +297,8 @@ test('Spectrum display bands update the canvas and survive a sketch link', async
 });
 
 test('Spectrum display bands nine-layer benchmark', async ({page}, testInfo) => {
-  test.skip(process.env.DSP_SPECTRUM_BENCHMARK !== '1', 'Opt-in timing benchmark');
+  const benchmarkCwt = process.env.DSP_SPECTRUM_BENCHMARK === 'cwt';
+  test.skip(!benchmarkCwt && process.env.DSP_SPECTRUM_BENCHMARK !== '1', 'Opt-in timing benchmark');
   test.setTimeout(120_000);
   await page.setViewportSize({width: 1440, height: 900});
   await installAudioMock(page);
@@ -330,9 +331,21 @@ test('Spectrum display bands nine-layer benchmark', async ({page}, testInfo) => 
   await expect.poll(async () => (await canvas.getAttribute('data-spectrum-source-analyzers'))?.split(',').length).toBe(9);
   await expect(canvas).toHaveAttribute('data-spectrum-source-analyzers', /microphone/);
 
+  if (benchmarkCwt) {
+    await selectSegment(page, 'Analysis: CWT');
+    await expand(page, 'expression');
+  }
   const results = [];
   for (const count of [256, 512, 256]) {
-    await selectDisplayBands(page, count);
+    const source = count === 512 ? 'Separate sources' : 'Combined output';
+    await selectDisplayBands(page, benchmarkCwt ? 256 : count);
+    if (benchmarkCwt) {
+      await selectSegment(page, `Layer source: ${source}`);
+      await expect.poll(async () => {
+        const ids = await canvas.getAttribute('data-spectrum-source-analyzers');
+        return ids ? ids.split(',').length : 0;
+      }).toBe(source === 'Separate sources' ? 9 : 0);
+    }
     const result = await page.evaluate(async () => {
       const {__spectrumFrames: frames} = window as unknown as {
         __spectrumFrames: {start: number; duration: number}[];
@@ -357,12 +370,12 @@ test('Spectrum display bands nine-layer benchmark', async ({page}, testInfo) => 
       };
     });
     expect(result.frames).toBeGreaterThan(2);
-    results.push({bands: count, raster: await canvas.getAttribute('data-internal-raster'), ...result});
+    results.push({bands: benchmarkCwt ? 256 : count, ...(benchmarkCwt ? {source} : {}), raster: await canvas.getAttribute('data-internal-raster'), ...result});
   }
   expect(results[0].raster).toMatch(/^\d+x\d+$/);
   expect(new Set(results.map(result => result.raster)).size).toBe(1);
   const report = JSON.stringify(results, null, 2);
-  await testInfo.attach('spectrum-display-bands-timing', {body: report, contentType: 'application/json'});
+  await testInfo.attach(benchmarkCwt ? 'spectrum-measured-cwt-timing' : 'spectrum-display-bands-timing', {body: report, contentType: 'application/json'});
   console.log(report);
 });
 
@@ -400,5 +413,44 @@ test('Spectrum oscillator model switches with a live microphone without restarti
   expect((await metrics(page)).starts).toBe(before.starts);
   await selectSegment(page, 'Oscillator spectra: Measured');
   await selectSegment(page, 'Layer source: Separate sources');
-  await expect(page.getByText('Separate measured sources use FFT.', {exact:false})).toBeVisible();
+  await expect(page.locator('canvas')).toHaveAttribute('data-spectrum-source-analyzers', 'microphone,oscillator-1');
+});
+
+test('measured Separate sources CWT resolves different oscillator frequencies', async ({page}) => {
+  await page.addInitScript(() => {
+    const post = BroadcastChannel.prototype.postMessage;
+    BroadcastChannel.prototype.postMessage = function (message) {
+      if (message.type === 'analysis') {
+        const bands = message.frame.sourceCwtBandsDb as Record<string, Float32Array> | undefined;
+        if (bands) {
+          const peaks = Object.fromEntries(Object.entries(bands).map(([id, values]) => {
+            let index = 0;
+            for (let band = 1; band < values.length; band++) if (values[band] > values[index]) index = band;
+            return [id, 60 * 100 ** (index / (values.length - 1))];
+          }));
+          document.documentElement.dataset.sourceCwtPeaks = JSON.stringify(peaks);
+        }
+      }
+      return post.call(this, message);
+    };
+    window.open = () => null;
+  });
+  const sketch = encodeSketch({
+    ...baseParameters, analysis: 'cwt', cwtAverage: 0,
+    oscillators: [oscillator('oscillator-1', 110), oscillator('oscillator-2', 440)],
+  });
+  await page.goto(`/lab/dsp-for-artists/audio-processing?sketch=${sketch}`);
+  await page.getByRole('button', {name: 'Unmute audio'}).click();
+  await page.getByRole('button', {name: 'More tutorial actions'}).click();
+  await page.getByRole('menuitem', {name: 'Open Presentation Window'}).click();
+  const peakError = async (id: string, hz: number) => {
+    const text = await page.locator('html').getAttribute('data-source-cwt-peaks');
+    const peak = text ? JSON.parse(text)[id] : undefined;
+    return peak === undefined ? Infinity : Math.abs(peak / hz - 1);
+  };
+  await expect.poll(() => peakError('oscillator-1', 110)).toBeLessThan(.06);
+  await expect.poll(() => peakError('oscillator-2', 440)).toBeLessThan(.06);
+  const first = await expand(page, 'oscillator-1');
+  await first.getByRole('button', {name: 'Pause'}).click();
+  await expect(page.locator('canvas')).toHaveAttribute('data-spectrum-source-analyzers', 'oscillator-2');
 });

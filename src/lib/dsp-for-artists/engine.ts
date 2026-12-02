@@ -29,7 +29,7 @@ export interface DspAnalysisFrame {
   fftBinsDb: Float32Array<ArrayBuffer>;
   fftBandsDb: Float32Array<ArrayBuffer>;
   cwtBandsDb?: Float32Array<ArrayBuffer>;
-  microphoneCwtBandsDb?: Float32Array<ArrayBuffer>;
+  sourceCwtBandsDb?: Record<string, Float32Array<ArrayBuffer>>;
   sourceFftBandsDb?: Record<string, Float32Array<ArrayBuffer>>;
   waveform: Float32Array<ArrayBuffer>;
   /** Latest microphone analyser window for the responsive waveform strip. */
@@ -66,6 +66,7 @@ interface OscillatorVoice {
   gain: GainNode;
   analyser: AnalyserNode;
   fftData: Float32Array<ArrayBuffer>;
+  cwt?: {analyser: AnalyserNode; smoothed: Float32Array};
   analysisConnected: boolean;
   monitorConnected: boolean;
 }
@@ -386,22 +387,38 @@ export class DspEngine implements DspEngineContract {
       sourceFftBandsDb.microphone = this.fftBands(this.microphoneFftData, microphoneFftAnalyser.fftSize);
     }
     let cwtBandsDb: Float32Array<ArrayBuffer> | undefined;
-    let microphoneCwtBandsDb: Float32Array<ArrayBuffer> | undefined;
-    if (this.parameters.analysis === 'cwt') {
-      cwtBandsDb = this.cwtBands();
-      if (this.parameters.mode === 'stripes' && this.parameters.spectrumSource === 'modeled' && this.microphoneEnabledRuntime && this.microphoneGain) {
-        if (!this.microphoneCwtAnalyser) {
-          this.microphoneCwtAnalyser = this.context.createAnalyser();
-          this.microphoneCwtAnalyser.fftSize = this.cwtData.length;
-          this.microphoneGain.connect(this.microphoneCwtAnalyser);
+    let sourceCwtBandsDb: DspAnalysisFrame['sourceCwtBandsDb'];
+    const {analysis, mode, spectrumSource, layerSource} = this.parameters;
+    const separateCwt = analysis === 'cwt' && mode === 'stripes' && layerSource === 'separate';
+    const modeledCwt = analysis === 'cwt' && mode === 'stripes' && spectrumSource === 'modeled';
+    const oscillatorCwt = separateCwt && !modeledCwt;
+    if (analysis === 'cwt') {
+      const alpha = this.cwtAveragingAlpha();
+      if (separateCwt || modeledCwt) {
+        sourceCwtBandsDb = Object.create(null) as NonNullable<DspAnalysisFrame['sourceCwtBandsDb']>;
+        if (this.microphoneEnabledRuntime && this.microphoneGain) {
+          this.microphoneCwtAnalyser ??= this.createCwtSourceAnalyser(this.microphoneGain);
+          sourceCwtBandsDb.microphone = this.readCwtBands(this.microphoneCwtAnalyser, this.microphoneCwtSmoothed, alpha);
         }
-        microphoneCwtBandsDb = this.readCwtBands(this.microphoneCwtAnalyser, this.microphoneCwtSmoothed, this.cwtAlpha);
+        if (oscillatorCwt) {
+          for (const [id, voice] of this.voices) {
+            voice.cwt ??= {
+              analyser: this.createCwtSourceAnalyser(voice.gain),
+              smoothed: new Float32Array(DSP_BANDS).fill(-120),
+            };
+            sourceCwtBandsDb[id] = this.readCwtBands(voice.cwt.analyser, voice.cwt.smoothed, alpha);
+          }
+        }
+        this.cwtSmoothed.fill(-120);
       } else {
-        this.microphoneCwtSmoothed.fill(-120);
+        cwtBandsDb = this.readCwtBands(this.cwtAnalyser!, this.cwtSmoothed, alpha);
       }
     } else {
-      this.microphoneCwtSmoothed.fill(-120);
+      this.cwtSmoothed.fill(-120);
+      this.previousAnalysisAt = 0;
     }
+    if (!separateCwt && !modeledCwt) this.microphoneCwtSmoothed.fill(-120);
+    if (!oscillatorCwt) for (const voice of this.voices.values()) voice.cwt?.smoothed.fill(-120);
     let energy = 0;
     for (const sample of waveform) energy += sample * sample;
     const frame: DspAnalysisFrame = {
@@ -412,7 +429,7 @@ export class DspEngine implements DspEngineContract {
       fftBinsDb,
       fftBandsDb,
       cwtBandsDb,
-      microphoneCwtBandsDb,
+      sourceCwtBandsDb,
       sourceFftBandsDb,
       waveform,
       microphoneWaveform,
@@ -452,15 +469,19 @@ export class DspEngine implements DspEngineContract {
     return output;
   }
 
-  private cwtAlpha = 1;
+  private createCwtSourceAnalyser(source: AudioNode) {
+    const analyser = this.context!.createAnalyser();
+    analyser.fftSize = this.cwtData.length;
+    source.connect(analyser);
+    return analyser;
+  }
 
-  private cwtBands() {
+  private cwtAveragingAlpha() {
     const now = performance.now();
     const dt = this.previousAnalysisAt ? Math.min(0.5, Math.max(0.001, (now - this.previousAnalysisAt) / 1000)) : DSP_ANALYSIS_INTERVAL_MS / 1000;
     this.previousAnalysisAt = now;
     const averaging = this.parameters.cwtAverage / 1000;
-    this.cwtAlpha = averaging <= 0 ? 1 : 1 - Math.exp(-dt / averaging);
-    return this.readCwtBands(this.cwtAnalyser!, this.cwtSmoothed, this.cwtAlpha);
+    return averaging <= 0 ? 1 : 1 - Math.exp(-dt / averaging);
   }
 
   private readCwtBands(analyser: AnalyserNode, smoothed: Float32Array, alpha: number) {
@@ -488,6 +509,7 @@ export class DspEngine implements DspEngineContract {
     const key = `${this.context!.sampleRate}:${this.parameters.cwtCycles}`;
     if (this.cwtKernels && this.cwtKernelKey === key) return this.cwtKernels;
     this.cwtKernelKey = key;
+    for (const voice of this.voices.values()) voice.cwt?.smoothed.fill(-120);
     this.cwtSmoothed.fill(-120);
     this.microphoneCwtSmoothed.fill(-120);
     this.cwtKernels = Array.from({ length: DSP_BANDS }, (_, index) => {

@@ -304,6 +304,7 @@ export class WorkshopRenderer implements DspRendererContract {
 
   constructor(private canvas:HTMLCanvasElement,parameters:DspParameters){this.parameters=parameters;this.context=canvas.getContext('2d',{alpha:false})!;}
   setParameters(parameters:DspParameters){
+    if (parameters.analysis !== this.parameters.analysis) this.sourceSpectral.clear();
     if (parameters.spectrumSource !== this.parameters.spectrumSource ||
         parameters.analysis !== this.parameters.analysis ||
         parameters.layerSource !== this.parameters.layerSource ||
@@ -313,7 +314,24 @@ export class WorkshopRenderer implements DspRendererContract {
     this.parameters=parameters;
     this.dirty=true;
   }
-  pushFrame(frame:DspAnalysisFrame){this.frame=frame;this.spectral.update(frame,this.parameters);const active=new Set(Object.keys(frame.sourceFftBandsDb??{}));for(const[key,values]of Object.entries(frame.sourceFftBandsDb??{})){let state=this.sourceSpectral.get(key);if(!state){state=new SpectralState();this.sourceSpectral.set(key,state);}state.updateValues(frame.sequence,frame.timestamp,values,this.parameters);}for(const key of this.sourceSpectral.keys())if(!active.has(key))this.sourceSpectral.delete(key);this.canvas.dataset.spectrumSourceAnalyzers=[...active].sort().join(',');this.plane.push(frame,this.parameters);this.dirty=true;}
+  pushFrame(frame: DspAnalysisFrame) {
+    this.frame = frame;
+    this.spectral.update(frame, this.parameters);
+    const sourceBands = this.parameters.analysis === 'cwt' ? frame.sourceCwtBandsDb : frame.sourceFftBandsDb;
+    const active = new Set(Object.keys(sourceBands ?? {}));
+    for (const [key, values] of Object.entries(sourceBands ?? {})) {
+      let state = this.sourceSpectral.get(key);
+      if (!state) {
+        state = new SpectralState();
+        this.sourceSpectral.set(key, state);
+      }
+      state.updateValues(frame.sequence, frame.timestamp, values, this.parameters);
+    }
+    for (const key of this.sourceSpectral.keys()) if (!active.has(key)) this.sourceSpectral.delete(key);
+    this.canvas.dataset.spectrumSourceAnalyzers = [...active].sort().join(',');
+    this.plane.push(frame, this.parameters);
+    this.dirty = true;
+  }
   resize(width:number,height:number,pixelRatio:number){const nextWidth=Math.max(1,width),nextHeight=Math.max(1,height),nextRatio=Math.max(1,pixelRatio),logicalChanged=nextWidth!==this.width||nextHeight!==this.height||nextRatio!==this.pixelRatio;this.width=nextWidth;this.height=nextHeight;this.pixelRatio=nextRatio;if(logicalChanged)this.dirty=true;if(this.canvas.width!==Math.round(nextWidth*nextRatio)||this.canvas.height!==Math.round(nextHeight*nextRatio)){this.canvas.width=Math.round(nextWidth*nextRatio);this.canvas.height=Math.round(nextHeight*nextRatio);this.context.setTransform(nextRatio,0,0,nextRatio,0,0);this.dirty=true;}}
   render(now:number){if(!Number.isFinite(now)||!this.dirty)return;this.dirty=false;const p=this.parameters,waveformHeight=this.waveformHeight(),size=this.rasterSize(waveformHeight),plane=p.mode==='pressure',sources=visualSources(p);this.canvas.dataset.layerDirections=sources.map((source,index)=>layerDirectionDegrees(source.direction,index,sources.length,p)).join(',');this.canvas.dataset.layerOrigins=sources.map((_,index)=>{const origin=layerOrigin(index,sources.length,p);return`${origin.x.toFixed(2)}:${origin.y.toFixed(2)}`}).join(',');this.context.fillStyle='#050919';this.context.fillRect(0,0,this.width,this.height);if(plane){this.plane.resize(size);this.drawContained(this.plane.render(p),waveformHeight);const diagnostics=this.plane.diagnostics();delete this.canvas.dataset.planeOverlays;this.canvas.dataset.planePressureRange=diagnostics.range.join(',');this.canvas.dataset.planeMicrophoneLagSamples=String(diagnostics.microphoneLagSamples);}else if(p.mode==='timeFrequency')this.renderHistory(size,waveformHeight);else this.renderSpectrum(size,waveformHeight);this.renderWaveform(waveformHeight);}
   destroy(){this.fftRaster.width=this.fftRaster.height=this.historyRaster.width=this.historyRaster.height=0;}
@@ -352,7 +370,7 @@ export class WorkshopRenderer implements DspRendererContract {
       return cached.values;
     });
     const mic = p.microphone.enabled
-      ? p.analysis === 'cwt' ? frame.microphoneCwtBandsDb : frame.sourceFftBandsDb?.microphone
+      ? p.analysis === 'cwt' ? frame.sourceCwtBandsDb?.microphone : frame.sourceFftBandsDb?.microphone
       : undefined;
     const states = this.modeledSpectral;
     const update = (id: string, values: Float32Array, band: BandFilter) => {
