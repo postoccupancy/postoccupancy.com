@@ -108,6 +108,55 @@ export function travelingWaveTime(elapsed:number,distanceMeters:number,soundSpee
 export function directionalDistanceMeters(x:number,y:number,directionDegrees:number,spatialScale:number){const radians=directionDegrees*Math.PI/180;return(Math.cos(radians)*x+Math.sin(radians)*y+Math.SQRT2/2)*spatialScale;}
 export function virtualListenerDistanceMeters(directionDegrees:number){return directionalDistanceMeters(VIRTUAL_LISTENER.x,VIRTUAL_LISTENER.y,directionDegrees,PLANE_SPATIAL_SCALE_METERS);}
 export function modeledOscillatorPressureAtListener(source:DspOscillator,time:number,angleOffset=0){const delay=virtualListenerDistanceMeters(source.direction+angleOffset)/SOUND_SPEED_METERS_PER_SECOND,level=.35*Math.pow(10,source.levelDb/20);return level*oscillatorPressure(source.waveform,source.frequency,time-delay,source.phase*Math.PI/180);}
+function oscillatorTriggerTime(source: DspOscillator, latestStart: number) {
+  const delay = virtualListenerDistanceMeters(source.direction) / SOUND_SPEED_METERS_PER_SECOND;
+  const zeroPhaseTime = delay - source.phase / (360 * source.frequency);
+  const cycles = (latestStart - zeroPhaseTime) * source.frequency;
+  return zeroPhaseTime + Math.floor(cycles) / source.frequency;
+}
+
+function microphoneTriggerSample(input: Float32Array, latestStart: number, sampleRate: number) {
+  const first = Math.max(1, Math.floor(latestStart - sampleRate * .1));
+  let crossing: number | undefined;
+  let latest: number | undefined;
+  let period: number | undefined;
+  let consistentPeriods = 0;
+  for (let index = Math.floor(latestStart); index >= first; index--) {
+    const left = input[index - 1], right = input[index];
+    if (left >= 0 || right < 0) continue;
+    const next = index - 1 - left / (right - left);
+    if (crossing === undefined) {
+      latest = crossing = next;
+      continue;
+    }
+    const interval = crossing - next;
+    if (interval < sampleRate / 12000) continue;
+    if (interval > sampleRate / 30) break;
+    if (period === undefined || Math.abs(interval - period) <= period * .05) {
+      period = interval;
+      if (++consistentPeriods === 3) {
+        // Random crossings can have similar spacing. Check that the cycles also have similar shapes.
+        const lag = Math.round(period);
+        let dot = 0, energy = 0, delayedEnergy = 0;
+        for (let i = Math.ceil(next) + lag; i < Math.floor(crossing + 2 * period); i++) {
+          const sample = input[i], delayed = input[i - lag];
+          dot += sample * delayed;
+          energy += sample * sample;
+          delayedEnergy += delayed * delayed;
+        }
+        if (dot > .9 * Math.sqrt(energy * delayedEnergy)) return latest;
+        consistentPeriods = 0;
+      }
+    } else {
+      latest = crossing;
+      period = interval;
+      consistentPeriods = 1;
+    }
+    crossing = next;
+  }
+  return undefined;
+}
+
 export function combineSpectrumIntensities(values:ArrayLike<number>,blend:DspParameters['amplitudeBlend'],blendAmount:number,excludeQuietValues=false){if(!values.length)return 0;let sum=0,maximum=0,product=1,active=0;for(let index=0;index<values.length;index++){const value=values[index];maximum=Math.max(maximum,value);if(!excludeQuietValues||value>=1e-4){sum+=value;product*=value;active++;}}const added=active?sum/active:0,multiplied=active?Math.pow(product,1/active):0;if(blend==='add')return added;if(blend==='maximum')return maximum;if(blend==='blend')return added*(1-blendAmount)+multiplied*blendAmount;return multiplied;}
 export function pressureLayerSignal<T>(sources:readonly T[],layerIndex:number,delayedTime:number,layerSource:DspParameters['layerSource'],signalAt:(source:T,time:number)=>number){if(layerSource==='separate')return sources[layerIndex]===undefined?0:signalAt(sources[layerIndex],delayedTime);let mixed=0;for(const source of sources)mixed+=signalAt(source,delayedTime);return mixed;}
 export function separatedPressureColor(signedPressure:number,sourceColor:readonly number[],monochrome:boolean){const intensity=(clamp(signedPressure,-1,1)+1)/2;if(monochrome){const value=255*intensity;return[value,value,value];}const midpoint=[sourceColor[0]??0,sourceColor[1]??0,sourceColor[2]??0],negative=midpoint.map(value=>value*.15),positive=midpoint.map(value=>value+(255-value)*.85);return colorAt([negative,midpoint,positive],intensity);}
@@ -609,5 +658,20 @@ export class WorkshopRenderer implements DspRendererContract {
   private rasterSize(waveformHeight:number){const side=Math.min(this.width,this.height-waveformHeight),size=Math.max(2,Math.round(Math.min(side*this.pixelRatio,480)));this.canvas.dataset.internalRaster=`${size}x${size}`;return size;}
   private drawContained(source:HTMLCanvasElement,waveformHeight:number){const availableHeight=this.height-waveformHeight,side=Math.min(this.width,availableHeight),x=(this.width-side)/2,y=waveformHeight+(availableHeight-side)/2;this.context.imageSmoothingEnabled=true;this.context.imageSmoothingQuality='high';this.context.drawImage(source,x,y,side,side);this.canvas.dataset.visualBounds=[x,y,side,side].map(value=>value.toFixed(2)).join(',');return {x,y,side};}
 
-  private renderWaveform(height:number){const frame=this.frame;if(!frame||!height)return;const points=Math.max(2,Math.ceil(this.width*this.pixelRatio)),duration=.05,end=frame.timestamp/1000,p=this.parameters,traces:Array<{values:Float32Array;color:string}> = [],anchors=palettes[p.palette]??palettes.spectral;for(let sourceIndex=0;sourceIndex<p.oscillators.length;sourceIndex++){const source=p.oscillators[sourceIndex];if(!source.playing)continue;const values=new Float32Array(points);for(let index=0;index<points;index++)values[index]=modeledOscillatorPressureAtListener(source,end-duration+duration*index/(points-1));const color=hexRgb(anchors[sourceIndex%anchors.length]);traces.push({values,color:`rgba(${color[0]},${color[1]},${color[2]},.5)`});}if(p.microphone.enabled&&frame.microphoneWaveform?.length){const values=new Float32Array(points),input=frame.microphoneWaveform,delay=virtualListenerDistanceMeters(p.microphone.direction)/SOUND_SPEED_METERS_PER_SECOND;for(let index=0;index<points;index++){const offset=-duration+duration*index/(points-1)-delay,position=input.length-1+offset*frame.sampleRate,left=Math.floor(position),fraction=position-left;if(left>=0&&left+1<input.length)values[index]=input[left]+(input[left+1]-input[left])*fraction;}traces.push({values,color:'rgba(54,91,76,.48)'});}const combined=new Float32Array(points);for(const trace of traces)for(let index=0;index<points;index++)combined[index]+=trace.values[index];let peak=.12;for(const trace of traces)for(const value of trace.values)peak=Math.max(peak,Math.abs(value));for(const value of combined)peak=Math.max(peak,Math.abs(value));const middle=height/2,ctx=this.context,gain=height*.34/peak;ctx.fillStyle='rgba(250,250,250,.96)';ctx.fillRect(0,0,this.width,height);ctx.strokeStyle='rgba(40,48,58,.24)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,middle+.5);ctx.lineTo(this.width,middle+.5);ctx.stroke();const draw=(values:Float32Array,color:string,width:number)=>{ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineJoin='round';ctx.beginPath();for(let index=0;index<points;index++){const x=index/(points-1)*this.width,y=middle-values[index]*gain;if(index)ctx.lineTo(x,y);else ctx.moveTo(x,y);}ctx.stroke()};for(const trace of traces)draw(trace.values,trace.color,1);draw(combined,'#111820',1.8);this.canvas.dataset.waveformSources=String(traces.length);this.canvas.dataset.waveformWindow='50ms';ctx.fillStyle='#38414b';ctx.font='11px sans-serif';ctx.fillText('virtual-listener pressure',8,13);ctx.textAlign='right';ctx.fillText('50 ms',this.width-8,height-7);ctx.textAlign='start';}
+  private renderWaveform(height:number){const frame=this.frame;if(!frame||!height)return;const points=Math.max(2,Math.ceil(this.width*this.pixelRatio)),duration=.05,end=frame.timestamp/1000,p=this.parameters,traces:Array<{values:Float32Array;color:string}> = [],anchors=palettes[p.palette]??palettes.spectral;
+    const liveStart = end - duration;
+    const reference = p.oscillators.find(source => source.playing);
+    let start = reference ? oscillatorTriggerTime(reference, liveStart) : liveStart;
+    const mic = p.microphone.enabled ? frame.microphoneWaveform : undefined;
+    const micDelay = virtualListenerDistanceMeters(p.microphone.direction) / SOUND_SPEED_METERS_PER_SECOND;
+    let triggered = reference !== undefined;
+    if (!reference && mic?.length) {
+      const latestStart = mic.length - 1 - (duration + micDelay) * frame.sampleRate;
+      const crossing = microphoneTriggerSample(mic, latestStart, frame.sampleRate);
+      if (crossing !== undefined) {
+        start += (crossing - latestStart) / frame.sampleRate;
+        triggered = true;
+      }
+    }
+    for(let sourceIndex=0;sourceIndex<p.oscillators.length;sourceIndex++){const source=p.oscillators[sourceIndex];if(!source.playing)continue;const values=new Float32Array(points);for(let index=0;index<points;index++)values[index]=modeledOscillatorPressureAtListener(source,start+duration*index/(points-1));const color=hexRgb(anchors[sourceIndex%anchors.length]);traces.push({values,color:`rgba(${color[0]},${color[1]},${color[2]},.5)`});}if(p.microphone.enabled&&frame.microphoneWaveform?.length){const values=new Float32Array(points),input=frame.microphoneWaveform,delay=virtualListenerDistanceMeters(p.microphone.direction)/SOUND_SPEED_METERS_PER_SECOND;for(let index=0;index<points;index++){const offset=start-end+duration*index/(points-1)-delay,position=input.length-1+offset*frame.sampleRate,left=Math.floor(position),fraction=position-left;if(left>=0&&left+1<input.length)values[index]=input[left]+(input[left+1]-input[left])*fraction;}traces.push({values,color:'rgba(54,91,76,.48)'});}const combined=new Float32Array(points);for(const trace of traces)for(let index=0;index<points;index++)combined[index]+=trace.values[index];let peak=.12;for(const trace of traces)for(const value of trace.values)peak=Math.max(peak,Math.abs(value));for(const value of combined)peak=Math.max(peak,Math.abs(value));const middle=height/2,ctx=this.context,gain=height*.34/peak;ctx.fillStyle='rgba(250,250,250,.96)';ctx.fillRect(0,0,this.width,height);ctx.strokeStyle='rgba(40,48,58,.24)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,middle+.5);ctx.lineTo(this.width,middle+.5);ctx.stroke();const draw=(values:Float32Array,color:string,width:number)=>{ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineJoin='round';ctx.beginPath();for(let index=0;index<points;index++){const x=index/(points-1)*this.width,y=middle-values[index]*gain;if(index)ctx.lineTo(x,y);else ctx.moveTo(x,y);}ctx.stroke()};for(const trace of traces)draw(trace.values,trace.color,1);draw(combined,'#111820',1.8);this.canvas.dataset.waveformSources=String(traces.length);this.canvas.dataset.waveformWindow='50ms';ctx.fillStyle='#38414b';ctx.font='11px sans-serif';ctx.fillText('virtual-listener pressure',8,13);ctx.textAlign='right';ctx.fillText(triggered ? '50 ms · Triggered' : '50 ms',this.width-8,height-7);ctx.textAlign='start';}
 }
