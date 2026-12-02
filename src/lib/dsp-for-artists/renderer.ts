@@ -483,6 +483,8 @@ export class WorkshopRenderer implements DspRendererContract {
   }
   resize(width:number,height:number,pixelRatio:number){const nextWidth=Math.max(1,width),nextHeight=Math.max(1,height),nextRatio=Math.max(1,pixelRatio),logicalChanged=nextWidth!==this.width||nextHeight!==this.height||nextRatio!==this.pixelRatio;this.width=nextWidth;this.height=nextHeight;this.pixelRatio=nextRatio;if(logicalChanged){this.dirty=true;this.waveformInvalidated=true;}if(this.canvas.width!==Math.round(nextWidth*nextRatio)||this.canvas.height!==Math.round(nextHeight*nextRatio)){this.canvas.width=Math.round(nextWidth*nextRatio);this.canvas.height=Math.round(nextHeight*nextRatio);this.context.setTransform(nextRatio,0,0,nextRatio,0,0);this.dirty=true;}}
   private waveformOrigin: {now: number; time: number} | undefined;
+  private readonly skipPressureField =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('pressureWaveformOnly') === '1';
   private waveformTick = -1;
   private waveformPeriod = 0;
   private waveformInvalidated = true;
@@ -515,7 +517,8 @@ export class WorkshopRenderer implements DspRendererContract {
       this.context.fillStyle='#050919';
       this.context.fillRect(0,waveformHeight,this.width,this.height-waveformHeight);
     }
-    if (plane && refreshField) {
+    const drawPressureField = plane && refreshField && !this.skipPressureField;
+    if (drawPressureField) {
       const fieldTime = origin && !refreshWaveform
         ? origin.time + (now - origin.now) / 1000 * PLANE_PLAYBACK_RATE
         : sampleTime;
@@ -528,7 +531,7 @@ export class WorkshopRenderer implements DspRendererContract {
       if (p.mode === 'timeFrequency') this.renderHistory(size, waveformHeight);
       else this.renderSpectrum(size, waveformHeight);
     }
-    if (refreshWaveform && !(plane && refreshField)) {
+    if (refreshWaveform && !drawPressureField) {
       this.renderPressure(p, size, waveformHeight, sampleTime, true, true);
     }
     if (!origin) {
