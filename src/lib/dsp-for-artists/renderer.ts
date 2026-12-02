@@ -450,8 +450,8 @@ export class WorkshopRenderer implements DspRendererContract {
     const calibration = parameters.pressureScale === 'calibrated' ? this.calibration : null;
     if (!calibration) {
       this.plane.resize(size, parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters);
-      const {x, y, side} = this.drawContained(this.plane.render(parameters), waveformHeight);
-      this.renderPressureSlice(waveformHeight, x, side, y + (Math.floor(size / 2) + .5) * side / size, 0, size);
+      const {x, side} = this.drawContained(this.plane.render(parameters), waveformHeight);
+      this.renderPressureSlice(waveformHeight, x, side, 0, size);
       return;
     }
 
@@ -469,13 +469,10 @@ export class WorkshopRenderer implements DspRendererContract {
     this.context.drawImage(field, (raster-cropWidth)/2, (raster-cropHeight)/2, cropWidth, cropHeight,
       0, waveformHeight, this.width, height);
     this.canvas.dataset.visualBounds = [0,waveformHeight,this.width,height].map(value=>value.toFixed(2)).join(',');
-    const sliceY = Math.floor(raster / 2) + .5;
-    this.renderPressureSlice(waveformHeight, 0, this.width,
-      waveformHeight + (sliceY - (raster - cropHeight) / 2) * height / cropHeight,
-      (raster - cropWidth) / 2, cropWidth);
+    this.renderPressureSlice(waveformHeight, 0, this.width, (raster - cropWidth) / 2, cropWidth);
   }
 
-  private renderPressureSlice(height: number, left: number, width: number, row: number, sourceLeft: number, sourceWidth: number) {
+  private renderPressureSlice(height: number, left: number, width: number, sourceLeft: number, sourceWidth: number) {
     delete this.canvas.dataset.waveformWindow;
     delete this.canvas.dataset.waveformSources;
     if (height <= 0 || width <= 0) return;
@@ -515,16 +512,6 @@ export class WorkshopRenderer implements DspRendererContract {
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#38414b';
     ctx.fillText('Pressure cross-section', 8, 13);
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(left, row);
-    ctx.lineTo(left + width, row);
-    ctx.strokeStyle = 'rgba(0,0,0,.55)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,.72)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
     ctx.restore();
   }
 
