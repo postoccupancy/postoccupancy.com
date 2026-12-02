@@ -1,5 +1,5 @@
 'use client';
-import { pressureMotionPresets } from '@/lib/dsp-for-artists/pressure-motion';
+import { pressureFieldWidthRange, pressureMotionPresets } from '@/lib/dsp-for-artists/pressure-motion';
 import {useEffect,useState,type ReactNode} from 'react';import NextLink from 'next/link';
 import Accordion from '@mui/material/Accordion';import AccordionDetails from '@mui/material/AccordionDetails';import AccordionSummary from '@mui/material/AccordionSummary';import Box from '@mui/material/Box';import Button from '@mui/material/Button';import Drawer from '@mui/material/Drawer';import FormControlLabel from '@mui/material/FormControlLabel';import IconButton from '@mui/material/IconButton';import Menu from '@mui/material/Menu';import MenuItem from '@mui/material/MenuItem';import Select from '@mui/material/Select';import Slider from '@mui/material/Slider';import Switch from '@mui/material/Switch';import ToggleButton from '@mui/material/ToggleButton';import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';import Typography from '@mui/material/Typography';
 import ExpandMore from '@mui/icons-material/ExpandMore';import Mic from '@mui/icons-material/Mic';import MicOff from '@mui/icons-material/MicOff';import MoreVert from '@mui/icons-material/MoreVert';import Pause from '@mui/icons-material/Pause';import PlayArrow from '@mui/icons-material/PlayArrow';import Tune from '@mui/icons-material/Tune';import VolumeOff from '@mui/icons-material/VolumeOff';import VolumeUp from '@mui/icons-material/VolumeUp';
@@ -33,7 +33,8 @@ function Controls({slug}:{slug:LessonSlug}){const{parameters,inputMode,setParame
    <Button size="small" onClick={()=>applyParameters(pressureMotionPresets.acoustic)}>Acoustic 1:1</Button>
  </Box>
  <Segmented label="Pitch-to-spacing" value={parameters.pressurePitchMapping} options={[[ "Proportional",'proportional'],['Compressed','compressed']]} onChange={value=>setParameter('pressurePitchMapping',value)}/>
- <Segmented label="Field scale" value={parameters.pressureScale} options={[[ "Reference",'reference'],['Calibrated','calibrated']]} onChange={value=>setParameter('pressureScale',value)}/>
+ <Segmented label="Field scale" value={parameters.pressureScale} options={[['Fixed','reference'],['Calibrated','calibrated']]} onChange={value=>setParameter('pressureScale',value)}/>
+ {parameters.pressureScale==='reference'&&<Inline label="Field width (m)" value={parameters.pressureFieldWidth} min={pressureFieldWidthRange.min} max={pressureFieldWidthRange.max} onChange={value=>setParameter('pressureFieldWidth',value)}/>}
  <Inline label="Spacing (%)" value={parameters.pressureSpacing} min={5} max={400} onChange={value=>setParameter('pressureSpacing',value)}/>
  <Inline label="Visual speed (%)" value={parameters.pressureSpeed} min={.1} max={100} step={.01} onChange={value=>setParameter('pressureSpeed',value)}/>
  {parameters.pressureScale==='calibrated'&&<Typography color="text.secondary">Calibrate the physical scale in the presentation window.</Typography>}

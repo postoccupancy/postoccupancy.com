@@ -143,7 +143,8 @@ type OscillatorSource = Extract<PhysicalSource, {kind: 'oscillator'}>;
 
 function usesDefaultPressureMotion(parameters: DspParameters) {
   return parameters.pressurePitchMapping === 'proportional' && parameters.pressureSpacing === 100 &&
-    parameters.pressureSpeed === 1 && parameters.pressureScale === 'reference';
+    parameters.pressureSpeed === 1 && parameters.pressureScale === 'reference' &&
+    parameters.pressureFieldWidth === referenceFieldMeters;
 }
 
 class PlaneState {
@@ -445,7 +446,7 @@ export class WorkshopRenderer implements DspRendererContract {
   private renderPressure(parameters: DspParameters, size: number, waveformHeight: number) {
     const calibration = parameters.pressureScale === 'calibrated' ? this.calibration : null;
     if (!calibration) {
-      this.plane.resize(size);
+      this.plane.resize(size, parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters);
       this.drawContained(this.plane.render(parameters), waveformHeight);
       return;
     }
