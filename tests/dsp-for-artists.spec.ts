@@ -1,4 +1,6 @@
-import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {baseParameters,decodeSketch,encodeSketch,lessons,oscillator} from '../src/lib/dsp-for-artists/course';import {colorAt} from '../src/components/dsp-for-artists/canvas';import {oscillatorsFromParameters} from '../src/lib/dsp-for-artists/engine';import {combineSpectrumIntensities,compositeSeparatedPressureColors,directionalDistanceMeters,modeledOscillatorPressureAtListener,monochromeSourceLuminance,oscillatorPressure,physicalWavelength,pressureLayerSignal,separatedPressureColor,travelingWaveTime,virtualListenerDistanceMeters,visualSources,layerOrigin,layerDirectionDegrees} from '../src/lib/dsp-for-artists/renderer';
+import {modelOscillatorPower} from '../src/lib/dsp-for-artists/modeled-spectrum';
+import { relativeSpectrum } from '../src/lib/relative-spectrum';
+import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {baseParameters,decodeSketch,encodeSketch,lessons,oscillator} from '../src/lib/dsp-for-artists/course';import {colorAt} from '../src/components/dsp-for-artists/canvas';import {oscillatorsFromParameters} from '../src/lib/dsp-for-artists/engine';import {resampleSpectrumDisplay,combineSpectrumIntensities,compositeSeparatedPressureColors,directionalDistanceMeters,modeledOscillatorPressureAtListener,monochromeSourceLuminance,oscillatorPressure,physicalWavelength,pressureLayerSignal,separatedPressureColor,travelingWaveTime,virtualListenerDistanceMeters,visualSources,layerOrigin,layerDirectionDegrees} from '../src/lib/dsp-for-artists/renderer';
 test.beforeEach(async({page})=>{await page.routeWebSocket('wss://rf.postoccupancy.com',()=>{})});
 async function installAudioMock(page:Page){await page.addInitScript(()=>{const metrics={contexts:0,closed:0,oscillators:0,microphones:0,connections:0,disconnects:0,starts:0,stops:0,trackStops:0,analyses:0};class Param{value=0;setTargetAtTime(value:number){this.value=value}}class Node{connect(){metrics.connections++;return this}disconnect(){metrics.disconnects++;return this}}class Oscillator extends Node{frequency=new Param();type:OscillatorType='sine';start(){metrics.starts++}stop(){metrics.stops++}}class Filter extends Node{frequency=new Param();Q=new Param();type:BiquadFilterType='lowpass'}class Gain extends Node{gain=new Param()}class Analyser extends Node{private size=2048;smoothingTimeConstant=0;minDecibels=-120;maxDecibels=0;get fftSize(){return this.size}set fftSize(value){this.size=value}get frequencyBinCount(){return this.size/2}getFloatFrequencyData(values:Float32Array){metrics.analyses++;values.fill(-100);values[5+Math.floor(performance.now()/80)%4]=-18;values[20]=-28}getFloatTimeDomainData(values:Float32Array){for(let i=0;i<values.length;i++)values[i]=.12*Math.sin(i*.12+performance.now()/180)}}class Context{state:AudioContextState='suspended';sampleRate=48000;currentTime=0;destination=new Node();constructor(){metrics.contexts++}createGain(){return new Gain()}createOscillator(){metrics.oscillators++;return new Oscillator()}createBiquadFilter(){return new Filter()}createAnalyser(){return new Analyser()}createMediaStreamSource(){metrics.microphones++;return new Node()}async resume(){this.state='running'}async suspend(){this.state='suspended'}async close(){this.state='closed';metrics.closed++}}Object.defineProperty(window,'AudioContext',{value:Context});Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>({getTracks:()=>[{stop(){metrics.trackStops++}}]})}});Object.defineProperty(window,'__dspMetrics',{value:metrics})})}
 const metrics=(page:Page)=>page.evaluate(()=>(window as typeof window&{__dspMetrics:Record<string,number>}).__dspMetrics);
@@ -224,4 +226,231 @@ test('Electric Sea input combines stream snapshots, limits voices, restores manu
   await expect(page.getByLabel('Frequency precise value')).toHaveValue('110');
   await page.getByRole('navigation').getByRole('link',{name:'Electric Sea',exact:true}).click();
   await expect.poll(()=>commands.some(command=>command.type==='resident_subscribe'&&command.enabled===false)).toBe(true);
+});
+
+test('Relative spectrum uses the median of powers and handles silent bands', () => {
+  expect([...relativeSpectrum([-40, -40], [100, 110])]).toEqual([0, 0]);
+  expect([...relativeSpectrum([NaN, -120], [100, 110])]).toEqual([0, 0]);
+  expect([...relativeSpectrum([-40, 0, -40], [100, 110, 120])]).toEqual([0, 1, 0]);
+  const result = relativeSpectrum([0, -10, 0, -10, -10], [100, 110, 400, 410, 420]);
+  expect(result[0]).toBeCloseTo(Math.log2(1 / .55) / Math.log2(10));
+  expect(result[2]).toBe(1);
+});
+
+test('Spectrum display bands preserve native samples and narrow peaks', () => {
+  const values = new Float32Array([0, 1, 0, .5, 0]);
+  expect(resampleSpectrumDisplay(values, values.length)).toBe(values);
+  expect([...resampleSpectrumDisplay(values, 2)]).toEqual([1, .5]);
+  expect([...resampleSpectrumDisplay(new Float32Array([0, 1]), 3)]).toEqual([0, .5, 1]);
+  expect(baseParameters.spectrumDisplayBands).toBe(256);
+  expect(decodeSketch(encodeSketch({...baseParameters, spectrumDisplayBands:2}))).toMatchObject({spectrumDisplayBands:2});
+});
+
+async function selectDisplayBands(page: Page, count: number) {
+  const control = page.getByRole('combobox', {name: 'Display bands'});
+  await control.click();
+  await page.getByRole('option', {name: String(count), exact: true}).click();
+  await expect(control).toHaveText(String(count));
+}
+
+test('Spectrum display bands update the canvas and survive a sketch link', async ({page, context}) => {
+  await installAudioMock(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {writeText: async (url: string) => { document.documentElement.dataset.copiedSketch = url; }},
+    });
+  });
+  await page.goto('/lab/dsp-for-artists/audio-processing');
+  await page.getByRole('button', {name: 'Unmute audio'}).click();
+  const spectrum = await expand(page, 'spectrum');
+  const control = spectrum.getByRole('combobox', {name: 'Display bands'});
+  const canvas = page.locator('canvas[aria-label="spectrum audio visualization"]');
+  await expect(control).toHaveText('256');
+  await expect(canvas).toHaveAttribute('data-spectrum-geometry-builds', /^[1-9]/);
+  await canvas.evaluate(node => { (node as HTMLCanvasElement).dataset.testIdentity = 'original'; });
+
+  for (const mode of ['Raw', 'Relative']) {
+    await selectSegment(page, `Spectrum: ${mode}`);
+    for (const count of [2, 16, 512, 256]) {
+      const previous = Number(await canvas.getAttribute('data-spectrum-geometry-builds'));
+      await selectDisplayBands(page, count);
+      await expect.poll(async () => Number(await canvas.getAttribute('data-spectrum-geometry-builds'))).toBeGreaterThan(previous);
+      await expect(canvas).toHaveAttribute('data-test-identity', 'original');
+      await expect(spectrum.getByRole('combobox', {name: 'FFT window'})).toHaveText('2048');
+    }
+  }
+
+  await selectDisplayBands(page, 512);
+  for (const mode of ['Time', 'Pressure']) {
+    await selectSegment(page, `Visualization: ${mode}`);
+    await expect(control).toHaveCount(0);
+  }
+  await selectSegment(page, 'Visualization: Spectrum');
+  await expect(control).toHaveText('512');
+  await page.getByRole('button', {name: 'More tutorial actions'}).click();
+  await page.getByRole('menuitem', {name: 'Copy Sketch Link'}).click();
+  await expect(page.locator('html')).toHaveAttribute('data-copied-sketch', /[?&]sketch=/);
+  const shared = await context.newPage();
+  await shared.goto((await page.locator('html').getAttribute('data-copied-sketch'))!);
+  await expand(shared, 'spectrum');
+  await expect(shared.getByRole('combobox', {name: 'Display bands'})).toHaveText('512');
+});
+
+test('Spectrum display bands nine-layer benchmark', async ({page}, testInfo) => {
+  const benchmarkCwt = process.env.DSP_SPECTRUM_BENCHMARK === 'cwt';
+  test.skip(!benchmarkCwt && process.env.DSP_SPECTRUM_BENCHMARK !== '1', 'Opt-in timing benchmark');
+  test.setTimeout(120_000);
+  await page.setViewportSize({width: 1440, height: 900});
+  await installAudioMock(page);
+  await page.addInitScript(() => {
+    const request = window.requestAnimationFrame.bind(window);
+    const put = CanvasRenderingContext2D.prototype.putImageData;
+    const frames: {start: number; duration: number}[] = [];
+    let frameUploaded = false;
+    CanvasRenderingContext2D.prototype.putImageData = function (...args: [ImageData, number, number] | [ImageData, number, number, number, number, number, number]) {
+      const result = Reflect.apply(put, this, args);
+      if (args[0].width === args[0].height && this.canvas.width === args[0].width) frameUploaded = true;
+      return result;
+    };
+    window.requestAnimationFrame = callback => request(timestamp => {
+      frameUploaded = false;
+      const start = performance.now();
+      callback(timestamp);
+      if (frameUploaded) frames.push({start, duration: performance.now() - start});
+    });
+    Object.defineProperty(window, '__spectrumFrames', {value: frames});
+  });
+
+  await page.goto('/lab/dsp-for-artists/audio-processing');
+  await page.getByRole('button', {name: 'Unmute audio'}).click();
+  await setOscillatorCount(page, 8);
+  const microphone = await expand(page, 'microphone');
+  await microphone.getByRole('button', {name: 'Enable'}).click();
+  await expand(page, 'spectrum');
+  const canvas = page.locator('canvas[aria-label="spectrum audio visualization"]');
+  await expect.poll(async () => (await canvas.getAttribute('data-spectrum-source-analyzers'))?.split(',').length).toBe(9);
+  await expect(canvas).toHaveAttribute('data-spectrum-source-analyzers', /microphone/);
+
+  if (benchmarkCwt) {
+    await selectSegment(page, 'Analysis: CWT');
+    await expand(page, 'expression');
+  }
+  const results = [];
+  for (const count of [256, 512, 256]) {
+    const source = count === 512 ? 'Separate sources' : 'Combined output';
+    await selectDisplayBands(page, benchmarkCwt ? 256 : count);
+    if (benchmarkCwt) {
+      await selectSegment(page, `Layer source: ${source}`);
+      await expect.poll(async () => {
+        const ids = await canvas.getAttribute('data-spectrum-source-analyzers');
+        return ids ? ids.split(',').length : 0;
+      }).toBe(source === 'Separate sources' ? 9 : 0);
+    }
+    const result = await page.evaluate(async () => {
+      const {__spectrumFrames: frames} = window as unknown as {
+        __spectrumFrames: {start: number; duration: number}[];
+      };
+      const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+      await wait(2000);
+      const start = performance.now();
+      await wait(10_000);
+      const elapsed = performance.now() - start;
+      const measured = frames.filter(frame => frame.start >= start);
+      const gaps = measured.slice(1).map((frame, index) => frame.start - measured[index].start);
+      const summarize = (values: number[]) => {
+        const sorted = [...values].sort((a, b) => a - b);
+        const percentile = (q: number) => sorted[Math.ceil(sorted.length * q) - 1] ?? null;
+        return {median: percentile(.5), p95: percentile(.95)};
+      };
+      return {
+        elapsedMs: elapsed, frames: measured.length, updatesPerSecond: measured.length / elapsed * 1000,
+        renderCallbackMs: summarize(measured.map(frame => frame.duration)),
+        canvasUpdateGapMs: summarize(gaps),
+        gapsOver75Ms: gaps.filter(gap => gap > 75).length,
+      };
+    });
+    expect(result.frames).toBeGreaterThan(2);
+    results.push({bands: benchmarkCwt ? 256 : count, ...(benchmarkCwt ? {source} : {}), raster: await canvas.getAttribute('data-internal-raster'), ...result});
+  }
+  expect(results[0].raster).toMatch(/^\d+x\d+$/);
+  expect(new Set(results.map(result => result.raster)).size).toBe(1);
+  const report = JSON.stringify(results, null, 2);
+  await testInfo.attach(benchmarkCwt ? 'spectrum-measured-cwt-timing' : 'spectrum-display-bands-timing', {body: report, contentType: 'application/json'});
+  console.log(report);
+});
+
+test('modeled spectra reflect harmonics, cutoff, and CWT cycles', () => {
+  const source = oscillator('modeled', 110);
+  const sine = modelOscillatorPower(source, 'fft', 6, 48000);
+  const saw = modelOscillatorPower({...source, waveform: 'sawtooth'}, 'fft', 6, 48000);
+  const filtered = modelOscillatorPower({...source, waveform: 'sawtooth', cutoff: 100}, 'fft', 6, 48000);
+  const secondHarmonic = Math.round(255 * Math.log(220 / 60) / Math.log(100));
+  expect(saw[secondHarmonic]).toBeGreaterThan(sine[secondHarmonic] * 10);
+  expect(filtered[secondHarmonic]).toBeLessThan(saw[secondHarmonic]);
+  const wide = modelOscillatorPower(source, 'cwt', 3, 48000);
+  const narrow = modelOscillatorPower(source, 'cwt', 9, 48000);
+  const nearby = Math.round(255 * Math.log(130 / 60) / Math.log(100));
+  expect(wide[nearby]).toBeGreaterThan(narrow[nearby]);
+  expect(decodeSketch(encodeSketch({...baseParameters, spectrumSource:'modeled'}))).toMatchObject({spectrumSource:'modeled'});
+});
+
+test('Spectrum oscillator model switches with a live microphone without restarting audio', async ({page}) => {
+  await installAudioMock(page);
+  await page.goto('/lab/dsp-for-artists/audio-processing');
+  await page.getByRole('button', {name:'Unmute audio'}).click();
+  const mic = await expand(page, 'microphone');
+  await mic.getByRole('button', {name:'Enable'}).click();
+  await expand(page, 'spectrum');
+  await expect(page.getByRole('button', {name:'Oscillator spectra: Measured'})).toHaveAttribute('aria-pressed', 'true');
+  const before = await metrics(page);
+  await selectSegment(page, 'Oscillator spectra: Modeled');
+  await selectSegment(page, 'Analysis: CWT');
+  await expect.poll(async () => (await metrics(page)).analyses).toBeGreaterThan(before.analyses);
+  await expand(page, 'expression');
+  await selectSegment(page, 'Layer source: Combined output');
+  await expect(page.locator('canvas[aria-label="spectrum audio visualization"]')).toBeVisible();
+  expect((await metrics(page)).contexts).toBe(before.contexts);
+  expect((await metrics(page)).starts).toBe(before.starts);
+  await selectSegment(page, 'Oscillator spectra: Measured');
+  await selectSegment(page, 'Layer source: Separate sources');
+  await expect(page.locator('canvas')).toHaveAttribute('data-spectrum-source-analyzers', 'microphone,oscillator-1');
+});
+
+test('measured Separate sources CWT resolves different oscillator frequencies', async ({page}) => {
+  await page.addInitScript(() => {
+    const post = BroadcastChannel.prototype.postMessage;
+    BroadcastChannel.prototype.postMessage = function (message) {
+      if (message.type === 'analysis') {
+        const bands = message.frame.sourceCwtBandsDb as Record<string, Float32Array> | undefined;
+        if (bands) {
+          const peaks = Object.fromEntries(Object.entries(bands).map(([id, values]) => {
+            let index = 0;
+            for (let band = 1; band < values.length; band++) if (values[band] > values[index]) index = band;
+            return [id, 60 * 100 ** (index / (values.length - 1))];
+          }));
+          document.documentElement.dataset.sourceCwtPeaks = JSON.stringify(peaks);
+        }
+      }
+      return post.call(this, message);
+    };
+    window.open = () => null;
+  });
+  const sketch = encodeSketch({
+    ...baseParameters, analysis: 'cwt', cwtAverage: 0,
+    oscillators: [oscillator('oscillator-1', 110), oscillator('oscillator-2', 440)],
+  });
+  await page.goto(`/lab/dsp-for-artists/audio-processing?sketch=${sketch}`);
+  await page.getByRole('button', {name: 'Unmute audio'}).click();
+  await page.getByRole('button', {name: 'More tutorial actions'}).click();
+  await page.getByRole('menuitem', {name: 'Open Presentation Window'}).click();
+  const peakError = async (id: string, hz: number) => {
+    const text = await page.locator('html').getAttribute('data-source-cwt-peaks');
+    const peak = text ? JSON.parse(text)[id] : undefined;
+    return peak === undefined ? Infinity : Math.abs(peak / hz - 1);
+  };
+  await expect.poll(() => peakError('oscillator-1', 110)).toBeLessThan(.06);
+  await expect.poll(() => peakError('oscillator-2', 440)).toBeLessThan(.06);
+  const first = await expand(page, 'oscillator-1');
+  await first.getByRole('button', {name: 'Pause'}).click();
+  await expect(page.locator('canvas')).toHaveAttribute('data-spectrum-source-analyzers', 'oscillator-2');
 });
