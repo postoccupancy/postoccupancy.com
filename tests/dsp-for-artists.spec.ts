@@ -301,6 +301,8 @@ test('Electric Sea Mic substitution keeps other slot assignments and reserves th
   await expect(first.getByText('stream-a::11')).toBeVisible();
   await expect(first.getByLabel('Level precise value')).toHaveValue('-9');
   await expect(first.getByRole('slider',{name:'Frequency',exact:true})).toBeDisabled();
+  await expect(first.getByRole('slider',{name:'Confidence',exact:true})).toBeDisabled();
+  await expect(first.getByLabel('Confidence precise value')).toHaveValue('100');
   await expect(first.getByRole('slider',{name:'Level',exact:true})).toBeDisabled();
   await expect(first.getByLabel('Level precise value')).toHaveAttribute('readonly','');
   const levelPosition=await first.getByRole('slider',{name:'Level',exact:true}).inputValue();
@@ -312,6 +314,8 @@ test('Electric Sea Mic substitution keeps other slot assignments and reserves th
   await expect(second.getByText('Microphone connected')).toBeVisible();
   await expect(page.getByText('stream-a::22')).toHaveCount(0);
   send(.5);
+  await expect(first.getByLabel('Confidence precise value')).toHaveValue('50');
+  await expect(first.getByRole('slider',{name:'Confidence',exact:true})).toHaveValue('50');
   await expect(first.getByLabel('Level precise value')).toHaveValue('-15.02');
   await expect(first.getByRole('slider',{name:'Level',exact:true})).not.toHaveValue(levelPosition);
   await expect(first.getByRole('slider',{name:'Frequency',exact:true})).not.toHaveValue(frequencyPosition);

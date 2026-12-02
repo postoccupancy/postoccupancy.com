@@ -4,7 +4,7 @@ export type LessonSlug = (typeof lessonSlugs)[number];
 export type DspMode = 'stripes' | 'rings' | 'timeFrequency' | 'pressure' | 'crest'; // rings and crest are accepted only for legacy-state migration
 export type BandFilter = 'raw' | 'low' | 'mid' | 'high';
 
-export interface DspOscillator { id:string;playing:boolean;waveform:OscillatorType;frequency:number;levelDb:number;cutoff:number;direction:number;phase:number;band:BandFilter;mic?:DspMicSettings;source?:'oscillator'|'mic';sourceVoiceKey?:string;sourceAmplitude?:number }
+export interface DspOscillator { id:string;playing:boolean;waveform:OscillatorType;frequency:number;levelDb:number;cutoff:number;direction:number;phase:number;band:BandFilter;mic?:DspMicSettings;source?:'oscillator'|'mic';sourceVoiceKey?:string;sourceConfidence?:number;sourceAmplitude?:number }
 export interface DspMicSettings { gainDb:number; visualInfluence:number; cutoff:number; direction:number }
 export const defaultMicSettings: DspMicSettings = {gainDb:0,visualInfluence:1.5,cutoff:12000,direction:0};
 export const micSettings = (slot:DspOscillator) => slot.mic ?? defaultMicSettings;

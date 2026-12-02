@@ -26,7 +26,7 @@ export function DspCourseProvider({children}:{children:ReactNode}){
      const voice=voices.get(`electric-sea-${index+1}`);
      return voice
        ? {...slot,playing:true,waveform:voice.waveform,frequency:voice.frequency,phase:voice.phase,
-         levelDb:voice.levelDb,sourceVoiceKey:voice.sourceVoiceKey}
+         levelDb:voice.levelDb,sourceVoiceKey:voice.sourceVoiceKey,sourceConfidence:voice.sourceConfidence}
        : {...slot,playing:false,sourceVoiceKey:undefined};
    })};
  },[electricSea.oscillators,inputMode,manualParameters,slots]);

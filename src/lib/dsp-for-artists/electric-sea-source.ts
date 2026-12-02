@@ -158,6 +158,7 @@ export class ElectricSeaSource {
       return {
         id: `electric-sea-${slot + 1}`,
         sourceVoiceKey: key,
+        sourceConfidence: Math.max(0, Math.min(1, voice.confidence)),
         sourceAmplitude,
         playing: true,
         waveform: 'sine' as const,

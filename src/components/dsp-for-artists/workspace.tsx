@@ -47,6 +47,7 @@ function OscillatorControls({oscillator,index,time,defaultExpanded}:{oscillator:
       <Box sx={{display:'grid',gridTemplateColumns:'repeat(2,minmax(70px,1fr))',gap:1,mt:1}}>
         {oscillator.sourceVoiceKey&&<>
           <Knob label="Frequency" value={oscillator.frequency} min={8} max={12600} step={.01} unit="Hz" log/>
+          <Knob label="Confidence" value={(oscillator.sourceConfidence??0)*100} min={0} max={100} step={.1} unit="%"/>
           <Knob label="Level" value={oscillator.levelDb} min={-60} max={6} step={.01} unit="dB"/>
         </>}
         <Knob label="Cutoff" value={oscillator.cutoff} min={40} max={20000} unit="Hz" log onChange={cutoff=>set({cutoff})}/>
