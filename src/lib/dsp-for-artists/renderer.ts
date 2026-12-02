@@ -418,7 +418,7 @@ class PlaneState {
   private sourceAmplitude(source:PhysicalSource){return source.kind==='oscillator' ? .35*Math.pow(10,source.oscillator.levelDb/20) : Math.max(.006,this.microphoneReference);}
   private sourceSignalAt(source:PhysicalSource,time:number,parameters:DspParameters){if(source.kind==='oscillator')return this.sourceAmplitude(source)*oscillatorPressure(source.oscillator.waveform,source.oscillator.frequency,(this.delayScale===1?time:this.elapsed+(time-this.elapsed)*this.delayScale)-(source.alignmentOffset??0),source.oscillator.phase*Math.PI/180);const position=this.microphonePlayhead+(time-this.elapsed)*this.microphoneRate,left=Math.floor(position),fraction=position-left;if(left<this.microphoneOldest||left+1>=this.microphoneWrite)return 0;const sample=this.microphoneHistory[left%this.microphoneHistory.length]+(this.microphoneHistory[(left+1)%this.microphoneHistory.length]-this.microphoneHistory[left%this.microphoneHistory.length])*fraction;return sample*parameters.microphone.visualInfluence;}
   private geometry(source:PhysicalSource,parameters:DspParameters){const radians=source.direction*Math.PI/180,dx=Math.cos(radians),dy=Math.sin(radians),corner=this.size*Math.SQRT2/2,origin=layerOrigin(source.index,source.count,parameters),sourceX=this.size/2+origin.x/570*this.size*(referenceFieldMeters/this.fieldMeters),sourceY=this.size/2+origin.y/570*this.size*(referenceFieldMeters/this.fieldMeters);return{dx,dy,corner,radial:parameters.waveGeometry==='radial',sourceX,sourceY};}
-  private distanceMeters(x:number,y:number,geometry:ReturnType<PlaneState['geometry']>){if(!geometry.radial){const localX=(x-geometry.sourceX)/this.size,localY=(y-geometry.sourceY)/this.size;return directionalDistanceMeters(localX,localY,Math.atan2(geometry.dy,geometry.dx)*180/Math.PI,PLANE_SPATIAL_SCALE_METERS);}return Math.hypot(x-geometry.sourceX,y-geometry.sourceY)*PLANE_SPATIAL_SCALE_METERS/this.size;}
+  private distanceMeters(x:number,y:number,geometry:ReturnType<PlaneState['geometry']>){if(!geometry.radial){const localX=(x-geometry.sourceX)/this.size,localY=(y-geometry.sourceY)/this.size;return (geometry.dx*localX+geometry.dy*localY+Math.SQRT2/2)*PLANE_SPATIAL_SCALE_METERS;}return Math.hypot(x-geometry.sourceX,y-geometry.sourceY)*PLANE_SPATIAL_SCALE_METERS/this.size;}
   private sourceColor(index:number,count:number,palette:string){if(palette==='mono')return[0,0,0];const anchors=palettes[palette]??palettes.spectral,position=count<=1?3.5:index/(count-1)*7,left=Math.min(6,Math.floor(position)),fraction=position-left,a=hexRgb(anchors[left]),b=hexRgb(anchors[left+1]);return a.map((value,channel)=>value+(b[channel]-value)*fraction);}
   private monochromeColor(source:PhysicalSource){const identity=source.kind==='oscillator'?(source.oscillator.sourceVoiceKey??source.oscillator.id):'microphone',luminance=monochromeSourceLuminance(identity);return[luminance,luminance,luminance];}
 }
@@ -503,24 +503,33 @@ export class WorkshopRenderer implements DspRendererContract {
     const refreshWaveform = !!origin && (tick !== this.waveformTick || this.waveformInvalidated);
     if (!this.dirty && !refreshWaveform) return;
     const plane = p.mode === 'pressure';
-    if (plane && origin && !refreshWaveform) return;
+    const refreshField = this.dirty;
     this.dirty = false;
     this.waveformInvalidated = false;
     this.waveformTick = tick;
     const sampleTime = origin ? origin.time + tick * interval / 1000 * PLANE_PLAYBACK_RATE : this.plane.time;
     const size = this.rasterSize(waveformHeight);
     const sources = visualSources(p);
-    this.canvas.dataset.layerDirections=sources.map((source,index)=>layerDirectionDegrees(source.direction,index,sources.length,p)).join(',');this.canvas.dataset.layerOrigins=sources.map((_,index)=>{const origin=layerOrigin(index,sources.length,p);return`${origin.x.toFixed(2)}:${origin.y.toFixed(2)}`}).join(',');this.context.fillStyle='#050919';this.context.fillRect(0,0,this.width,this.height);
-    if (plane) {
-      this.renderPressure(p, size, waveformHeight, sampleTime, false, true);
+    this.canvas.dataset.layerDirections=sources.map((source,index)=>layerDirectionDegrees(source.direction,index,sources.length,p)).join(',');this.canvas.dataset.layerOrigins=sources.map((_,index)=>{const origin=layerOrigin(index,sources.length,p);return`${origin.x.toFixed(2)}:${origin.y.toFixed(2)}`}).join(',');
+    if (refreshField) {
+      this.context.fillStyle='#050919';
+      this.context.fillRect(0,waveformHeight,this.width,this.height-waveformHeight);
+    }
+    if (plane && refreshField) {
+      const fieldTime = origin && !refreshWaveform
+        ? origin.time + (now - origin.now) / 1000 * PLANE_PLAYBACK_RATE
+        : sampleTime;
+      this.renderPressure(p, size, waveformHeight, fieldTime, false, refreshWaveform);
       const diagnostics = this.plane.diagnostics();
       delete this.canvas.dataset.planeOverlays;
       this.canvas.dataset.planePressureRange = diagnostics.range.join(',');
       this.canvas.dataset.planeMicrophoneLagSamples = String(diagnostics.microphoneLagSamples);
-    } else {
+    } else if (!plane && refreshField) {
       if (p.mode === 'timeFrequency') this.renderHistory(size, waveformHeight);
       else this.renderSpectrum(size, waveformHeight);
-      if (origin) this.renderPressure(p, size, waveformHeight, sampleTime, true, refreshWaveform);
+    }
+    if (refreshWaveform && !(plane && refreshField)) {
+      this.renderPressure(p, size, waveformHeight, sampleTime, true, true);
     }
     if (!origin) {
       delete this.canvas.dataset.waveformSources;
@@ -533,11 +542,11 @@ export class WorkshopRenderer implements DspRendererContract {
     const calibration = parameters.pressureScale === 'calibrated' ? this.calibration : null;
     if (!calibration) {
       this.plane.resize(size, parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters);
-      const field = refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
+      const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
       const side = Math.min(this.width, this.height - waveformHeight);
       if (!sliceOnly && field) this.drawContained(field, waveformHeight);
       const fieldWidth = parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters;
-      this.renderPressureSlice(waveformHeight, (this.width - side) / 2, side, 0, size, fieldWidth);
+      if (refreshSlice) this.renderPressureSlice(waveformHeight, (this.width - side) / 2, side, 0, size, fieldWidth);
       return;
     }
 
@@ -547,7 +556,7 @@ export class WorkshopRenderer implements DspRendererContract {
     const raster = Math.max(2, Math.round(Math.min(side * this.pixelRatio, 480)));
     this.canvas.dataset.internalRaster = `${raster}x${raster}`;
     this.plane.resize(raster, side / calibration);
-    const field = refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
+    const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
     const cropWidth = this.width / side * raster;
     const cropHeight = height / side * raster;
     if (!sliceOnly && field) {
@@ -557,7 +566,7 @@ export class WorkshopRenderer implements DspRendererContract {
         0, waveformHeight, this.width, height);
       this.canvas.dataset.visualBounds = [0,waveformHeight,this.width,height].map(value=>value.toFixed(2)).join(',');
     }
-    this.renderPressureSlice(waveformHeight, 0, this.width, (raster - cropWidth) / 2, cropWidth, this.width / calibration);
+    if (refreshSlice) this.renderPressureSlice(waveformHeight, 0, this.width, (raster - cropWidth) / 2, cropWidth, this.width / calibration);
   }
 
   private renderPressureSlice(height: number, left: number, width: number, sourceLeft: number, sourceWidth: number, meters: number) {
