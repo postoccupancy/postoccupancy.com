@@ -1,3 +1,4 @@
+import {PressureHistory} from '../src/lib/dsp-for-artists/pressure-history';
 import {modelOscillatorPower} from '../src/lib/dsp-for-artists/modeled-spectrum';
 import { relativeSpectrum } from '../src/lib/relative-spectrum';
 import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {baseParameters,decodeSketch,encodeSketch,lessons,oscillator} from '../src/lib/dsp-for-artists/course';import {colorAt} from '../src/components/dsp-for-artists/canvas';import {oscillatorsFromParameters} from '../src/lib/dsp-for-artists/engine';import {resampleSpectrumDisplay,combineSpectrumIntensities,compositeSeparatedPressureColors,directionalDistanceMeters,modeledOscillatorPressureAtListener,monochromeSourceLuminance,oscillatorPressure,physicalWavelength,pressureLayerSignal,separatedPressureColor,travelingWaveTime,virtualListenerDistanceMeters,visualSources,layerOrigin,layerDirectionDegrees} from '../src/lib/dsp-for-artists/renderer';
@@ -453,4 +454,42 @@ test('measured Separate sources CWT resolves different oscillator frequencies', 
   const first = await expand(page, 'oscillator-1');
   await first.getByRole('button', {name: 'Pause'}).click();
   await expect(page.locator('canvas')).toHaveAttribute('data-spectrum-source-analyzers', 'oscillator-2');
+});
+
+test('Pressure propagation retains emitted frequency and phase through a pitch change and mute', () => {
+  const history = new PressureHistory();
+  history.record(0, 110, .5, 'sine', 0);
+  history.record(.012, 220, .75, 'sine', 0);
+  history.record(.018, 220, 0, 'sine', 0);
+  expect(history.at(-.001)).toBeUndefined();
+  expect(history.at(.011)).toMatchObject({frequency:110, amplitude:.5});
+  expect(history.at(.013)).toMatchObject({frequency:220, amplitude:.75});
+  expect(history.at(.012).phase).toBeCloseTo(2 * Math.PI * 110 * .012);
+  expect(history.at(.018).amplitude).toBe(0);
+  history.prune(.014);
+  expect(history.at(.014).frequency).toBe(220);
+  expect(history.at(.011)).toBeUndefined();
+  expect(baseParameters.pressurePropagation).toBe('current');
+  expect(decodeSketch(encodeSketch({...baseParameters, pressurePropagation:'historical'}))).toMatchObject({pressurePropagation:'historical'});
+});
+
+test('Historical Pressure keeps emitted waves after a source is paused', async ({page}) => {
+  await installAudioMock(page);
+  const sketch = encodeSketch({...baseParameters, mode:'pressure', pressureComposition:'combined'});
+  await page.goto(`/lab/dsp-for-artists/audio-processing?sketch=${sketch}`);
+  await page.getByRole('button', {name:'Unmute audio'}).click();
+  await expand(page, 'expression');
+  await expect(page.getByRole('button', {name:'Propagation: Current'})).toHaveAttribute('aria-pressed', 'true');
+  await selectSegment(page, 'Propagation: Historical');
+  const pressureSpan = async () => {
+    const [min, max] = (await planeStats(page)).pressureRange;
+    return max - min;
+  };
+  await expect.poll(pressureSpan).toBeGreaterThan(.05);
+  const oscillator = await expand(page, 'oscillator-1');
+  await oscillator.getByRole('button', {name:'Pause'}).click();
+  expect(await pressureSpan()).toBeGreaterThan(.05);
+  await expect.poll(pressureSpan, {timeout:6000}).toBe(0);
+  await selectSegment(page, 'Visualization: Spectrum');
+  await expect(page.getByRole('button', {name:'Propagation: Historical'})).toHaveCount(0);
 });
