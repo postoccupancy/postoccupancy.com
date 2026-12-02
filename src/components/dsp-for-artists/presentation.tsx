@@ -1,4 +1,5 @@
 'use client';
+import { pressureCalibrationKey, readPressureCalibration } from '@/lib/dsp-for-artists/pressure-calibration';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Box from '@mui/material/Box';
@@ -8,8 +9,6 @@ import Typography from '@mui/material/Typography';
 import { baseParameters, validateParameters, type DspParameters } from '@/lib/dsp-for-artists/course';
 import type { DspAnalysisFrame } from '@/lib/dsp-for-artists/engine';
 import { DspCanvas } from './canvas';
-
-const calibrationKey = 'dsp-pressure-presentation-calibration';
 
 export function DspPresentation() {
   const params = useSearchParams();
@@ -22,8 +21,7 @@ export function DspPresentation() {
   const frameRef = useRef<DspAnalysisFrame | null>(null);
 
   useEffect(() => {
-    const stored = Number(localStorage.getItem(calibrationKey));
-    if (Number.isFinite(stored) && stored > 0) setCalibration(stored);
+    setCalibration(readPressureCalibration());
   }, []);
 
   useEffect(() => {
@@ -54,7 +52,7 @@ export function DspPresentation() {
         if (!Number.isFinite(measuredMeters) || measuredMeters <= 0 || pixels <= 0) return;
         const value = pixels / measuredMeters;
         if (!Number.isFinite(value) || value <= 0) return;
-        localStorage.setItem(calibrationKey, String(value));
+        localStorage.setItem(pressureCalibrationKey, String(value));
         setCalibration(value);
         setCalibrating(false);
       }}>
