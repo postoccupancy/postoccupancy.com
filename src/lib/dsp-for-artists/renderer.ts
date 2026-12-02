@@ -1,3 +1,4 @@
+import { modelOscillatorPower, spectrumPowerToDb } from './modeled-spectrum';
 import { relativeSpectrum } from '../relative-spectrum';
 import type { BandFilter, DspOscillator, DspParameters } from './course';
 import { DSP_BANDS, DSP_MAX_HZ, DSP_MIN_HZ, dspBandFrequency, type DspAnalysisFrame } from './engine';
@@ -287,6 +288,8 @@ export class WorkshopRenderer implements DspRendererContract {
   private context:CanvasRenderingContext2D;
   private spectral=new SpectralState();
   private sourceSpectral=new Map<string,SpectralState>();
+  private modeledSpectral = new Map<string, SpectralState>();
+  private modeledPower = new Map<string, {key: string; values: Float64Array}>();
   private emptySpectrum=new Float32Array(DSP_BANDS);
   private plane=new PlaneState();
   private fftRaster=document.createElement('canvas');
@@ -300,13 +303,22 @@ export class WorkshopRenderer implements DspRendererContract {
   private dirty=true;
 
   constructor(private canvas:HTMLCanvasElement,parameters:DspParameters){this.parameters=parameters;this.context=canvas.getContext('2d',{alpha:false})!;}
-  setParameters(parameters:DspParameters){this.parameters=parameters;this.dirty=true;}
+  setParameters(parameters:DspParameters){
+    if (parameters.spectrumSource !== this.parameters.spectrumSource ||
+        parameters.analysis !== this.parameters.analysis ||
+        parameters.layerSource !== this.parameters.layerSource ||
+        parameters.microphone.enabled !== this.parameters.microphone.enabled) {
+      this.modeledSpectral.clear();
+    }
+    this.parameters=parameters;
+    this.dirty=true;
+  }
   pushFrame(frame:DspAnalysisFrame){this.frame=frame;this.spectral.update(frame,this.parameters);const active=new Set(Object.keys(frame.sourceFftBandsDb??{}));for(const[key,values]of Object.entries(frame.sourceFftBandsDb??{})){let state=this.sourceSpectral.get(key);if(!state){state=new SpectralState();this.sourceSpectral.set(key,state);}state.updateValues(frame.sequence,frame.timestamp,values,this.parameters);}for(const key of this.sourceSpectral.keys())if(!active.has(key))this.sourceSpectral.delete(key);this.canvas.dataset.spectrumSourceAnalyzers=[...active].sort().join(',');this.plane.push(frame,this.parameters);this.dirty=true;}
   resize(width:number,height:number,pixelRatio:number){const nextWidth=Math.max(1,width),nextHeight=Math.max(1,height),nextRatio=Math.max(1,pixelRatio),logicalChanged=nextWidth!==this.width||nextHeight!==this.height||nextRatio!==this.pixelRatio;this.width=nextWidth;this.height=nextHeight;this.pixelRatio=nextRatio;if(logicalChanged)this.dirty=true;if(this.canvas.width!==Math.round(nextWidth*nextRatio)||this.canvas.height!==Math.round(nextHeight*nextRatio)){this.canvas.width=Math.round(nextWidth*nextRatio);this.canvas.height=Math.round(nextHeight*nextRatio);this.context.setTransform(nextRatio,0,0,nextRatio,0,0);this.dirty=true;}}
   render(now:number){if(!Number.isFinite(now)||!this.dirty)return;this.dirty=false;const p=this.parameters,waveformHeight=this.waveformHeight(),size=this.rasterSize(waveformHeight),plane=p.mode==='pressure',sources=visualSources(p);this.canvas.dataset.layerDirections=sources.map((source,index)=>layerDirectionDegrees(source.direction,index,sources.length,p)).join(',');this.canvas.dataset.layerOrigins=sources.map((_,index)=>{const origin=layerOrigin(index,sources.length,p);return`${origin.x.toFixed(2)}:${origin.y.toFixed(2)}`}).join(',');this.context.fillStyle='#050919';this.context.fillRect(0,0,this.width,this.height);if(plane){this.plane.resize(size);this.drawContained(this.plane.render(p),waveformHeight);const diagnostics=this.plane.diagnostics();delete this.canvas.dataset.planeOverlays;this.canvas.dataset.planePressureRange=diagnostics.range.join(',');this.canvas.dataset.planeMicrophoneLagSamples=String(diagnostics.microphoneLagSamples);}else if(p.mode==='timeFrequency')this.renderHistory(size,waveformHeight);else this.renderSpectrum(size,waveformHeight);this.renderWaveform(waveformHeight);}
   destroy(){this.fftRaster.width=this.fftRaster.height=this.historyRaster.width=this.historyRaster.height=0;}
 
-  private renderSpectrum(size:number,waveformHeight:number){const p=this.parameters,channels=this.spectral.allValues(p);if(!this.fftImage||this.fftImage.width!==size)this.fftImage=new ImageData(size,size);const data=this.fftImage.data,visible=visualSources(p),layers=this.spectrumGeometry(size,p,visible),layerValues=p.layerSource==='separate'?[...p.oscillators.filter(source=>source.playing).map(source=>this.sourceSpectral.get(source.id)?.allValues(p)[source.band]??this.emptySpectrum),...(p.microphone.enabled?[this.sourceSpectral.get('microphone')?.allValues(p).raw??this.emptySpectrum]:[])]:layers.map(()=>channels.raw),samples=new Float32Array(layers.length);
+  private renderSpectrum(size:number,waveformHeight:number){const p=this.parameters,channels=this.spectral.allValues(p);if(!this.fftImage||this.fftImage.width!==size)this.fftImage=new ImageData(size,size);const data=this.fftImage.data,visible=visualSources(p),layers=this.spectrumGeometry(size,p,visible),layerValues=p.spectrumSource==='modeled'?this.modeledLayerValues(layers.length):p.layerSource==='separate'?[...p.oscillators.filter(source=>source.playing).map(source=>this.sourceSpectral.get(source.id)?.allValues(p)[source.band]??this.emptySpectrum),...(p.microphone.enabled?[this.sourceSpectral.get('microphone')?.allValues(p).raw??this.emptySpectrum]:[])]:layers.map(()=>channels.raw),samples=new Float32Array(layers.length);
     const lastBand = p.spectrumDisplayBands - 1;
     const displayed = new Map<Float32Array, Float32Array>();
     const displayValues = p.spectrumDisplayBands === DSP_BANDS ? layerValues : layerValues.map(values => {
@@ -320,6 +332,56 @@ export class WorkshopRenderer implements DspRendererContract {
     if(this.fftRaster.width!==size)this.fftRaster.width=size;if(this.fftRaster.height!==size)this.fftRaster.height=size;const rasterContext=this.fftRaster.getContext('2d',{alpha:false})!;rasterContext.putImageData(this.fftImage,0,0);
     if(p.harmonicMarkers&&p.waveGeometry==='linear'&&layers.length===1&&(visible[0]?.frequency??0)>0){const layer=layers[0],fundamental=visible[0].frequency,range=layer.channel==='low'?[DSP_MIN_HZ,350]:layer.channel==='mid'?[350,1500]:layer.channel==='high'?[1500,DSP_MAX_HZ]:[DSP_MIN_HZ,DSP_MAX_HZ],extent=.5*(Math.abs(layer.cos)+Math.abs(layer.sin)),vx=-layer.sin,vy=layer.cos;rasterContext.save();rasterContext.strokeStyle='rgba(255,231,139,.55)';rasterContext.fillStyle='rgba(255,231,139,.85)';rasterContext.font='10px monospace';for(let harmonic=1;harmonic*fundamental<=range[1]&&harmonic<=100;harmonic++){const frequency=harmonic*fundamental;if(frequency<range[0])continue;const u=p.frequencyAxis==='linear'?(frequency-range[0])/(range[1]-range[0]):Math.log(frequency/range[0])/Math.log(range[1]/range[0]),projected=(2*u-1)*extent,cx=layer.x+layer.cos*projected,cy=layer.y+layer.sin*projected;rasterContext.beginPath();rasterContext.moveTo(size*(.5+cx-vx*2),size*(.5+cy-vy*2));rasterContext.lineTo(size*(.5+cx+vx*2),size*(.5+cy+vy*2));rasterContext.stroke();if(harmonic<=12)rasterContext.fillText(String(harmonic),size*(.5+cx)+4,size*(.5+cy)+10);}rasterContext.restore();}
     this.drawContained(this.fftRaster,waveformHeight);
+  }
+
+  private modeledLayerValues(layerCount: number) {
+    const p = this.parameters;
+    const frame = this.frame;
+    if (!frame) return Array.from({length: layerCount}, () => this.emptySpectrum);
+    const oscillators = p.oscillators.filter(source => source.playing);
+    const active = new Set(oscillators.map(source => source.id));
+    for (const id of this.modeledPower.keys()) if (!active.has(id)) this.modeledPower.delete(id);
+
+    const powers = oscillators.map(source => {
+      const key = [source.frequency, source.waveform, source.levelDb, source.cutoff, p.analysis, p.cwtCycles, frame.sampleRate].join(':');
+      let cached = this.modeledPower.get(source.id);
+      if (!cached || cached.key !== key) {
+        cached = {key, values: modelOscillatorPower(source, p.analysis, p.cwtCycles, frame.sampleRate)};
+        this.modeledPower.set(source.id, cached);
+      }
+      return cached.values;
+    });
+    const mic = p.microphone.enabled
+      ? p.analysis === 'cwt' ? frame.microphoneCwtBandsDb : frame.sourceFftBandsDb?.microphone
+      : undefined;
+    const states = this.modeledSpectral;
+    const update = (id: string, values: Float32Array, band: BandFilter) => {
+      let state = states.get(id);
+      if (!state) {
+        state = new SpectralState();
+        states.set(id, state);
+      }
+      state.updateValues(frame.sequence, frame.timestamp, values, p);
+      return state.values(band, p);
+    };
+
+    if (p.layerSource === 'combined') {
+      const db = Float32Array.from(this.emptySpectrum, (_, index) => {
+        let power = mic ? Math.pow(10, mic[index] / 10) : 0;
+        for (const source of powers) power += source[index];
+        return spectrumPowerToDb(power);
+      });
+      const mix = update('mix', db, 'raw');
+      return Array.from({length: layerCount}, () => mix);
+    }
+
+    const layers = powers.map((power, index) => update(
+      'oscillator:' + oscillators[index].id,
+      Float32Array.from(power, spectrumPowerToDb),
+      oscillators[index].band,
+    ));
+    if (p.microphone.enabled) layers.push(mic ? update('microphone', mic, 'raw') : this.emptySpectrum);
+    return layers;
   }
 
   private spectrumGeometry(size:number,p:DspParameters,visible:ReturnType<typeof visualSources>){const identities=visible.map(source=>`${source.direction}:${source.band}`).join('|'),key=[size,p.spectrumDisplayBands,p.waveGeometry,p.radialExtent,p.frequencyAxis,p.layerSource,p.layerLayout,p.layerRotation,p.layoutRadius,p.xSpacing,p.ySpacing,p.angleStep,p.angleOffset,identities].join(':');if(key===this.spectrumGeometryKey)return this.spectrumGeometryLayers;this.spectrumGeometryKey=key;this.spectrumGeometryBuilds++;this.canvas.dataset.spectrumGeometryBuilds=String(this.spectrumGeometryBuilds);this.spectrumGeometryLayers=visible.map((source,index)=>{const angle=layerDirectionDegrees(source.direction,index,visible.length,p)*Math.PI/180,cos=Math.cos(angle),sin=Math.sin(angle),origin=layerOrigin(index,visible.length,p),x=origin.x/570,y=origin.y/570,channel=p.layerSource==='combined'?'raw':source.band,positions=new Float32Array(size*size),range=channel==='low'?[DSP_MIN_HZ,350]:channel==='mid'?[350,1500]:channel==='high'?[1500,DSP_MAX_HZ]:[DSP_MIN_HZ,DSP_MAX_HZ];for(let pixel=0;pixel<positions.length;pixel++){const px=pixel%size,py=Math.floor(pixel/size),cx=(px+.5)/size-.5,cy=(py+.5)/size-.5;let u;if(p.waveGeometry==='radial')u=clamp(Math.hypot(cx-x,cy-y)/(p.radialExtent/570));else{const projected=(cx-x)*cos+(cy-y)*sin,extent=.5*(Math.abs(cos)+Math.abs(sin));u=clamp((projected+extent)/(2*extent));}const frequency=p.frequencyAxis==='linear'?range[0]+(range[1]-range[0])*u:range[0]*Math.pow(range[1]/range[0],u);positions[pixel]=clamp(Math.log(frequency/DSP_MIN_HZ)/Math.log(DSP_MAX_HZ/DSP_MIN_HZ),0,1)*(p.spectrumDisplayBands-1);}return{angle,cos,sin,x,y,channel,positions};});return this.spectrumGeometryLayers;}

@@ -1,3 +1,4 @@
+import {modelOscillatorPower} from '../src/lib/dsp-for-artists/modeled-spectrum';
 import { relativeSpectrum } from '../src/lib/relative-spectrum';
 import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {baseParameters,decodeSketch,encodeSketch,lessons,oscillator} from '../src/lib/dsp-for-artists/course';import {colorAt} from '../src/components/dsp-for-artists/canvas';import {oscillatorsFromParameters} from '../src/lib/dsp-for-artists/engine';import {resampleSpectrumDisplay,combineSpectrumIntensities,compositeSeparatedPressureColors,directionalDistanceMeters,modeledOscillatorPressureAtListener,monochromeSourceLuminance,oscillatorPressure,physicalWavelength,pressureLayerSignal,separatedPressureColor,travelingWaveTime,virtualListenerDistanceMeters,visualSources,layerOrigin,layerDirectionDegrees} from '../src/lib/dsp-for-artists/renderer';
 test.beforeEach(async({page})=>{await page.routeWebSocket('wss://rf.postoccupancy.com',()=>{})});
@@ -363,4 +364,41 @@ test('Spectrum display bands nine-layer benchmark', async ({page}, testInfo) => 
   const report = JSON.stringify(results, null, 2);
   await testInfo.attach('spectrum-display-bands-timing', {body: report, contentType: 'application/json'});
   console.log(report);
+});
+
+test('modeled spectra reflect harmonics, cutoff, and CWT cycles', () => {
+  const source = oscillator('modeled', 110);
+  const sine = modelOscillatorPower(source, 'fft', 6, 48000);
+  const saw = modelOscillatorPower({...source, waveform: 'sawtooth'}, 'fft', 6, 48000);
+  const filtered = modelOscillatorPower({...source, waveform: 'sawtooth', cutoff: 100}, 'fft', 6, 48000);
+  const secondHarmonic = Math.round(255 * Math.log(220 / 60) / Math.log(100));
+  expect(saw[secondHarmonic]).toBeGreaterThan(sine[secondHarmonic] * 10);
+  expect(filtered[secondHarmonic]).toBeLessThan(saw[secondHarmonic]);
+  const wide = modelOscillatorPower(source, 'cwt', 3, 48000);
+  const narrow = modelOscillatorPower(source, 'cwt', 9, 48000);
+  const nearby = Math.round(255 * Math.log(130 / 60) / Math.log(100));
+  expect(wide[nearby]).toBeGreaterThan(narrow[nearby]);
+  expect(decodeSketch(encodeSketch({...baseParameters, spectrumSource:'modeled'}))).toMatchObject({spectrumSource:'modeled'});
+});
+
+test('Spectrum oscillator model switches with a live microphone without restarting audio', async ({page}) => {
+  await installAudioMock(page);
+  await page.goto('/lab/dsp-for-artists/audio-processing');
+  await page.getByRole('button', {name:'Unmute audio'}).click();
+  const mic = await expand(page, 'microphone');
+  await mic.getByRole('button', {name:'Enable'}).click();
+  await expand(page, 'spectrum');
+  await expect(page.getByRole('button', {name:'Oscillator spectra: Measured'})).toHaveAttribute('aria-pressed', 'true');
+  const before = await metrics(page);
+  await selectSegment(page, 'Oscillator spectra: Modeled');
+  await selectSegment(page, 'Analysis: CWT');
+  await expect.poll(async () => (await metrics(page)).analyses).toBeGreaterThan(before.analyses);
+  await expand(page, 'expression');
+  await selectSegment(page, 'Layer source: Combined output');
+  await expect(page.locator('canvas[aria-label="spectrum audio visualization"]')).toBeVisible();
+  expect((await metrics(page)).contexts).toBe(before.contexts);
+  expect((await metrics(page)).starts).toBe(before.starts);
+  await selectSegment(page, 'Oscillator spectra: Measured');
+  await selectSegment(page, 'Layer source: Separate sources');
+  await expect(page.getByText('Separate measured sources use FFT.', {exact:false})).toBeVisible();
 });
