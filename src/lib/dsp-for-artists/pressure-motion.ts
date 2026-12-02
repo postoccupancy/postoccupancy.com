@@ -29,11 +29,3 @@ export function pressureVisualFrequency(frequency: number, motion: PressureMotio
 }
 
 export const waveformIntervalRange = { min: 16, max: 5000 };
-
-export function waveformIntervalMs(
-  requested: number, frequency: number | undefined, motion: PressureMotion,
-) {
-  if (!frequency) return requested;
-  const period = 1000 / pressureVisualFrequency(frequency, motion);
-  return Math.max(1, Math.round(requested / period)) * period;
-}

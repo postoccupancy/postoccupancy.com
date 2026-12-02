@@ -1,4 +1,4 @@
-import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond, waveformIntervalMs } from './pressure-motion';
+import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond } from './pressure-motion';
 import { PressureHistory } from './pressure-history';
 import { modelOscillatorPower, spectrumPowerToDb } from './modeled-spectrum';
 import { relativeSpectrum } from '../relative-spectrum';
@@ -97,7 +97,7 @@ const SOUND_SPEED_METERS_PER_SECOND=soundSpeedMetersPerSecond;
 const PLANE_SPATIAL_SCALE_METERS=referenceFieldMeters;
 const PLANE_PLAYBACK_RATE=pressureClockRate;
 const VIRTUAL_LISTENER={x:.25,y:.15};
-type PhysicalSource=({kind:'oscillator';oscillator:DspOscillator}|{kind:'microphone'})&{direction:number;index:number;count:number};
+type PhysicalSource=({kind:'oscillator';oscillator:DspOscillator; alignmentOffset?: number}|{kind:'microphone'})&{direction:number;index:number;count:number};
 
 export function layerDirectionDegrees(sourceDirection:number,index:number,count:number,parameters:Pick<DspParameters,'layerLayout'|'layerRotation'|'angleStep'|'angleOffset'>){if(parameters.layerLayout==='line')return sourceDirection+parameters.angleOffset;const direction=parameters.layerRotation==='even'?index*360/Math.max(1,count):parameters.layerRotation==='fixed'?index*parameters.angleStep:0;return direction+parameters.angleOffset;}
 export function layerOrigin(index:number,count:number,parameters:Pick<DspParameters,'layerLayout'|'layoutRadius'|'xSpacing'|'ySpacing'|'layerRotation'|'angleStep'|'angleOffset'>){if(parameters.layerLayout==='circle'){const angle=layerDirectionDegrees(0,index,count,parameters)*Math.PI/180;return{x:parameters.layoutRadius*Math.cos(angle),y:parameters.layoutRadius*Math.sin(angle)};}const offset=index-(count-1)/2;return{x:offset*parameters.xSpacing,y:offset*parameters.ySpacing};}
@@ -177,17 +177,26 @@ class PlaneState {
 
   get time() { return this.elapsed; }
 
-  renderAt(parameters: DspParameters, time: number, sliceOnly: boolean) {
+  renderAt(parameters: DspParameters, time: number, sliceOnly: boolean, alignment = '') {
     const liveTime = this.elapsed;
     this.elapsed = time;
     try {
-      return this.render(parameters, sliceOnly);
+      return this.render(parameters, sliceOnly, alignment);
     } finally {
       this.elapsed = liveTime;
     }
   }
 
-  render(parameters:DspParameters, sliceOnly = false){this.updateMotion(parameters);const size=this.size,ctx=this.context,sources=this.propagationSources(parameters);if(!this.imageData)this.imageData=ctx.createImageData(size,size);const pixels=this.imageData.data,screen=parameters.rgbBlend==='screen'&&(parameters.pressureLayerColor==='mono'||parameters.palette!=='mono'),pulse=this.pulseEnvelope*parameters.rmsPulseDepth,colorPulse=parameters.rmsLuminosity?this.pulseEnvelope*parameters.colorPulseDepth:0,gain=Math.pow(10,parameters.exposure/40),states=sources.map((source,index)=>({source,color:parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette),geometry:this.geometry(source,parameters),amplitude:this.sourceAmplitude(source)})),samples=new Float32Array(states.length);let minimum=Infinity,maximum=-Infinity;
+  render(parameters:DspParameters, sliceOnly = false, alignment = ''){this.updateMotion(parameters);const size=this.size,ctx=this.context,sources=this.propagationSources(parameters);
+    const reference = sources.find(source => source.kind === 'oscillator' &&
+      source.oscillator.playing && source.oscillator.id === alignment);
+    if (reference?.kind === 'oscillator') {
+      const frequency = reference.oscillator.frequency;
+      // Align the carrier while retaining the snapshot time for other sources and emission history.
+      const cycles = this.elapsed * frequency;
+      reference.alignmentOffset = (cycles - Math.floor(cycles)) / frequency;
+    }
+    if(!this.imageData)this.imageData=ctx.createImageData(size,size);const pixels=this.imageData.data,screen=parameters.rgbBlend==='screen'&&(parameters.pressureLayerColor==='mono'||parameters.palette!=='mono'),pulse=this.pulseEnvelope*parameters.rmsPulseDepth,colorPulse=parameters.rmsLuminosity?this.pulseEnvelope*parameters.colorPulseDepth:0,gain=Math.pow(10,parameters.exposure/40),states=sources.map((source,index)=>({source,color:parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette),geometry:this.geometry(source,parameters),amplitude:this.sourceAmplitude(source)})),samples=new Float32Array(states.length);let minimum=Infinity,maximum=-Infinity;
     const historical = parameters.pressurePropagation === 'historical';
     const combined = parameters.layerSource === 'combined' && sources.length > 1;
     const sampleMixedPressure = !sliceOnly && !historical && combined && usesDefaultPressureMotion(parameters)
@@ -338,7 +347,7 @@ class PlaneState {
     if (source.kind === 'microphone') return this.sourceSignalAt(source, time, parameters);
     const emission = this.emissions.get(this.emissionKey(source))?.history.at(emissionTime);
     if (!emission?.amplitude) return 0;
-    return emission.amplitude * oscillatorPressure(emission.waveform, emission.frequency, emissionTime - emission.time, emission.phase);
+    return emission.amplitude * oscillatorPressure(emission.waveform, emission.frequency, emissionTime - emission.time - (source.alignmentOffset ?? 0), emission.phase);
   }
 
   private prepareMixedPressure(
@@ -407,7 +416,7 @@ class PlaneState {
   }
 
   private sourceAmplitude(source:PhysicalSource){return source.kind==='oscillator' ? .35*Math.pow(10,source.oscillator.levelDb/20) : Math.max(.006,this.microphoneReference);}
-  private sourceSignalAt(source:PhysicalSource,time:number,parameters:DspParameters){if(source.kind==='oscillator')return this.sourceAmplitude(source)*oscillatorPressure(source.oscillator.waveform,source.oscillator.frequency,this.delayScale===1?time:this.elapsed+(time-this.elapsed)*this.delayScale,source.oscillator.phase*Math.PI/180);const position=this.microphonePlayhead+(time-this.elapsed)*this.microphoneRate,left=Math.floor(position),fraction=position-left;if(left<this.microphoneOldest||left+1>=this.microphoneWrite)return 0;const sample=this.microphoneHistory[left%this.microphoneHistory.length]+(this.microphoneHistory[(left+1)%this.microphoneHistory.length]-this.microphoneHistory[left%this.microphoneHistory.length])*fraction;return sample*parameters.microphone.visualInfluence;}
+  private sourceSignalAt(source:PhysicalSource,time:number,parameters:DspParameters){if(source.kind==='oscillator')return this.sourceAmplitude(source)*oscillatorPressure(source.oscillator.waveform,source.oscillator.frequency,(this.delayScale===1?time:this.elapsed+(time-this.elapsed)*this.delayScale)-(source.alignmentOffset??0),source.oscillator.phase*Math.PI/180);const position=this.microphonePlayhead+(time-this.elapsed)*this.microphoneRate,left=Math.floor(position),fraction=position-left;if(left<this.microphoneOldest||left+1>=this.microphoneWrite)return 0;const sample=this.microphoneHistory[left%this.microphoneHistory.length]+(this.microphoneHistory[(left+1)%this.microphoneHistory.length]-this.microphoneHistory[left%this.microphoneHistory.length])*fraction;return sample*parameters.microphone.visualInfluence;}
   private geometry(source:PhysicalSource,parameters:DspParameters){const radians=source.direction*Math.PI/180,dx=Math.cos(radians),dy=Math.sin(radians),corner=this.size*Math.SQRT2/2,origin=layerOrigin(source.index,source.count,parameters),sourceX=this.size/2+origin.x/570*this.size*(referenceFieldMeters/this.fieldMeters),sourceY=this.size/2+origin.y/570*this.size*(referenceFieldMeters/this.fieldMeters);return{dx,dy,corner,radial:parameters.waveGeometry==='radial',sourceX,sourceY};}
   private distanceMeters(x:number,y:number,geometry:ReturnType<PlaneState['geometry']>){if(!geometry.radial){const localX=(x-geometry.sourceX)/this.size,localY=(y-geometry.sourceY)/this.size;return directionalDistanceMeters(localX,localY,Math.atan2(geometry.dy,geometry.dx)*180/Math.PI,PLANE_SPATIAL_SCALE_METERS);}return Math.hypot(x-geometry.sourceX,y-geometry.sourceY)*PLANE_SPATIAL_SCALE_METERS/this.size;}
   private sourceColor(index:number,count:number,palette:string){if(palette==='mono')return[0,0,0];const anchors=palettes[palette]??palettes.spectral,position=count<=1?3.5:index/(count-1)*7,left=Math.min(6,Math.floor(position)),fraction=position-left,a=hexRgb(anchors[left]),b=hexRgb(anchors[left+1]);return a.map((value,channel)=>value+(b[channel]-value)*fraction);}
@@ -482,8 +491,7 @@ export class WorkshopRenderer implements DspRendererContract {
     if (!Number.isFinite(now)) return;
     const p = this.parameters;
     const waveformHeight = this.waveformHeight();
-    const reference = p.oscillators.find(source => source.playing && source.id === p.waveformAlignment);
-    const interval = waveformIntervalMs(p.waveformInterval, reference?.frequency, p);
+    const interval = p.waveformInterval;
     if (waveformHeight && (!this.waveformOrigin || interval !== this.waveformPeriod)) {
       this.waveformOrigin = {now, time: this.plane.time};
       this.waveformTick = -1;
@@ -525,7 +533,7 @@ export class WorkshopRenderer implements DspRendererContract {
     const calibration = parameters.pressureScale === 'calibrated' ? this.calibration : null;
     if (!calibration) {
       this.plane.resize(size, parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters);
-      const field = refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly) : null;
+      const field = refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
       const side = Math.min(this.width, this.height - waveformHeight);
       if (!sliceOnly && field) this.drawContained(field, waveformHeight);
       const fieldWidth = parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters;
@@ -539,7 +547,7 @@ export class WorkshopRenderer implements DspRendererContract {
     const raster = Math.max(2, Math.round(Math.min(side * this.pixelRatio, 480)));
     this.canvas.dataset.internalRaster = `${raster}x${raster}`;
     this.plane.resize(raster, side / calibration);
-    const field = refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly) : null;
+    const field = refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
     const cropWidth = this.width / side * raster;
     const cropHeight = height / side * raster;
     if (!sliceOnly && field) {
