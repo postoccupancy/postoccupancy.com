@@ -1,3 +1,4 @@
+import { relativeSpectrum } from '../src/lib/relative-spectrum';
 import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {baseParameters,decodeSketch,encodeSketch,lessons,oscillator} from '../src/lib/dsp-for-artists/course';import {colorAt} from '../src/components/dsp-for-artists/canvas';import {oscillatorsFromParameters} from '../src/lib/dsp-for-artists/engine';import {combineSpectrumIntensities,compositeSeparatedPressureColors,directionalDistanceMeters,modeledOscillatorPressureAtListener,monochromeSourceLuminance,oscillatorPressure,physicalWavelength,pressureLayerSignal,separatedPressureColor,travelingWaveTime,virtualListenerDistanceMeters,visualSources,layerOrigin,layerDirectionDegrees} from '../src/lib/dsp-for-artists/renderer';
 test.beforeEach(async({page})=>{await page.routeWebSocket('wss://rf.postoccupancy.com',()=>{})});
 async function installAudioMock(page:Page){await page.addInitScript(()=>{const metrics={contexts:0,closed:0,oscillators:0,microphones:0,connections:0,disconnects:0,starts:0,stops:0,trackStops:0,analyses:0};class Param{value=0;setTargetAtTime(value:number){this.value=value}}class Node{connect(){metrics.connections++;return this}disconnect(){metrics.disconnects++;return this}}class Oscillator extends Node{frequency=new Param();type:OscillatorType='sine';start(){metrics.starts++}stop(){metrics.stops++}}class Filter extends Node{frequency=new Param();Q=new Param();type:BiquadFilterType='lowpass'}class Gain extends Node{gain=new Param()}class Analyser extends Node{private size=2048;smoothingTimeConstant=0;minDecibels=-120;maxDecibels=0;get fftSize(){return this.size}set fftSize(value){this.size=value}get frequencyBinCount(){return this.size/2}getFloatFrequencyData(values:Float32Array){metrics.analyses++;values.fill(-100);values[5+Math.floor(performance.now()/80)%4]=-18;values[20]=-28}getFloatTimeDomainData(values:Float32Array){for(let i=0;i<values.length;i++)values[i]=.12*Math.sin(i*.12+performance.now()/180)}}class Context{state:AudioContextState='suspended';sampleRate=48000;currentTime=0;destination=new Node();constructor(){metrics.contexts++}createGain(){return new Gain()}createOscillator(){metrics.oscillators++;return new Oscillator()}createBiquadFilter(){return new Filter()}createAnalyser(){return new Analyser()}createMediaStreamSource(){metrics.microphones++;return new Node()}async resume(){this.state='running'}async suspend(){this.state='suspended'}async close(){this.state='closed';metrics.closed++}}Object.defineProperty(window,'AudioContext',{value:Context});Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>({getTracks:()=>[{stop(){metrics.trackStops++}}]})}});Object.defineProperty(window,'__dspMetrics',{value:metrics})})}
@@ -224,4 +225,13 @@ test('Electric Sea input combines stream snapshots, limits voices, restores manu
   await expect(page.getByLabel('Frequency precise value')).toHaveValue('110');
   await page.getByRole('navigation').getByRole('link',{name:'Electric Sea',exact:true}).click();
   await expect.poll(()=>commands.some(command=>command.type==='resident_subscribe'&&command.enabled===false)).toBe(true);
+});
+
+test('Relative spectrum uses the median of powers and handles silent bands', () => {
+  expect([...relativeSpectrum([-40, -40], [100, 110])]).toEqual([0, 0]);
+  expect([...relativeSpectrum([NaN, -120], [100, 110])]).toEqual([0, 0]);
+  expect([...relativeSpectrum([-40, 0, -40], [100, 110, 120])]).toEqual([0, 1, 0]);
+  const result = relativeSpectrum([0, -10, 0, -10, -10], [100, 110, 400, 410, 420]);
+  expect(result[0]).toBeCloseTo(Math.log2(1 / .55) / Math.log2(10));
+  expect(result[2]).toBe(1);
 });

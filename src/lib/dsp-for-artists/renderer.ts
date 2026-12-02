@@ -1,3 +1,4 @@
+import { relativeSpectrum } from '../relative-spectrum';
 import type { BandFilter, DspOscillator, DspParameters } from './course';
 import { DSP_BANDS, DSP_MAX_HZ, DSP_MIN_HZ, dspBandFrequency, type DspAnalysisFrame } from './engine';
 
@@ -26,6 +27,8 @@ export function colorAt(stops: number[][], value: number) {
 
 function hexRgb(value: string) { return [1,3,5].map(offset => parseInt(value.slice(offset, offset + 2), 16)); }
 export function visualSources(parameters:DspParameters){const sources=parameters.oscillators.filter(item=>item.playing).map(item=>({direction:item.direction,phase:item.phase,band:item.band,frequency:item.frequency}));if(parameters.microphone.enabled)sources.push({direction:parameters.microphone.direction,phase:0,band:'raw' as const,frequency:0});return sources;}
+
+const relativeFrequencies = Float64Array.from({length:DSP_BANDS}, (_, index) => dspBandFrequency(index));
 
 class SpectralState {
   private shown = new Float32Array(DSP_BANDS).fill(-120);
@@ -66,19 +69,9 @@ class SpectralState {
 
   allValues(parameters: DspParameters): Record<BandFilter, Float32Array> {
     const base = new Float32Array(DSP_BANDS);
-    let relative: Float32Array | null = null;
-    if (parameters.spectrum === 'relative') {
-      relative = new Float32Array(DSP_BANDS); let peak = 0;
-      for (let index = 0; index < DSP_BANDS; index++) {
-        const neighbors:number[] = [], center = dspBandFrequency(index);
-        for (let other = 0; other < DSP_BANDS; other++) if (Math.abs(Math.log2(dspBandFrequency(other) / center)) <= .5) neighbors.push(Math.pow(10, this.shown[other] / 10));
-        neighbors.sort((a,b)=>a-b);
-        const median = neighbors[neighbors.length >> 1] || 1e-12;
-        const value = Math.max(0, Math.log2(Math.max(Math.pow(10, this.shown[index] / 10) / median, 1e-12)));
-        relative[index] = value; peak = Math.max(peak, value);
-      }
-      if (peak > 0) for (let index = 0; index < DSP_BANDS; index++) relative[index] /= peak;
-    }
+    const relative = parameters.spectrum === 'relative'
+      ? relativeSpectrum(this.shown, relativeFrequencies)
+      : null;
     const floor = -95 + parameters.gate;
     for (let index = 0; index < DSP_BANDS; index++) {
       const db = this.shown[index];

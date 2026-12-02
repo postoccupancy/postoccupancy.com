@@ -1,3 +1,4 @@
+import { relativeSpectrum } from '../relative-spectrum';
 import type {DspAnalysisFrame} from '@/lib/dsp-for-artists/engine';
 import type {DspOscillator} from '@/lib/dsp-for-artists/course';
 import type {WaveState} from './state';
@@ -18,7 +19,12 @@ interface PlaneGeometry{indices:Uint16Array;fractions:Float32Array;lookupAmp:Flo
 
 export type WaveAnalysisFrame=Pick<DspAnalysisFrame,'sequence'|'timestamp'|'sampleRate'|'fftSize'|'fftBinsDb'|'rms'|'analysisDurationMs'>;
 export function fftReferenceBands(frame:WaveAnalysisFrame){const output=new Float32Array(BANDS),binHz=frame.sampleRate/frame.fftSize;for(let index=0;index<BANDS;index++){const center=MIN_HZ*Math.pow(MAX_HZ/MIN_HZ,index/(BANDS-1)),position=center/binHz,left=Math.min(frame.fftBinsDb.length-1,Math.floor(position)),right=Math.min(frame.fftBinsDb.length-1,left+1),fraction=position-left,a=Number.isFinite(frame.fftBinsDb[left])?frame.fftBinsDb[left]:-120,b=Number.isFinite(frame.fftBinsDb[right])?frame.fftBinsDb[right]:-120;output[index]=a*(1-fraction)+b*fraction;}return output;}
-export function fftRelativeBands(shown:Float32Array){const output=new Float32Array(BANDS);let peak=0;for(let index=0;index<BANDS;index++){const center=MIN_HZ*Math.pow(MAX_HZ/MIN_HZ,index/(BANDS-1)),neighbors:number[]=[];for(let other=0;other<BANDS;other++){const hz=MIN_HZ*Math.pow(MAX_HZ/MIN_HZ,other/(BANDS-1));if(Math.abs(Math.log2(hz/center))<=.5)neighbors.push(Math.pow(10,(Number.isFinite(shown[other])?shown[other]:-120)/10));}neighbors.sort((a,b)=>a-b);const middle=neighbors.length>>1,median=neighbors.length%2?neighbors[middle]:(neighbors[middle-1]+neighbors[middle])/2,power=Math.pow(10,(Number.isFinite(shown[index])?shown[index]:-120)/10),value=Math.max(0,Math.log2(Math.max(power/Math.max(median,1e-12),1e-12)));output[index]=value;peak=Math.max(peak,value);}if(peak>0)for(let index=0;index<BANDS;index++)output[index]/=peak;return output;}
+const relativeFrequencies = Float64Array.from({length:BANDS}, (_, index) =>
+  MIN_HZ * Math.pow(MAX_HZ / MIN_HZ, index / (BANDS - 1)));
+
+export function fftRelativeBands(shown: Float32Array) {
+  return relativeSpectrum(shown, relativeFrequencies);
+}
 export function analysisDeltaSeconds(timestamp:number,previous:number|null){return previous===null ? .05 : Math.max(.001,Math.min(.5,(timestamp-previous)/1000))}
 export function waveAnalysisFrame(frame:DspAnalysisFrame):WaveAnalysisFrame{return{sequence:frame.sequence,timestamp:frame.timestamp,sampleRate:frame.sampleRate,fftSize:frame.fftSize,fftBinsDb:frame.fftBinsDb,rms:frame.rms,analysisDurationMs:frame.analysisDurationMs}}
 
