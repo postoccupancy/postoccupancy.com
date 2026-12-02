@@ -24,7 +24,20 @@ export function DspCourseProvider({children}:{children:ReactNode}){
  useEffect(()=>{if(!ready)return;const slug=activeLesson.current;if(slug){states.current[slug]=manualParameters;sessionStorage.setItem(STORAGE,JSON.stringify(states.current))}},[manualParameters,ready]);
  useEffect(()=>engine.subscribe(frame=>channelRef.current?.postMessage({type:'analysis',frame})),[engine]);useEffect(()=>engine.subscribeStatus(setAudioStatus),[engine]);
  useEffect(()=>{if(!ready)return;const resume=()=>{void engine.start().catch(()=>{});window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)};window.addEventListener('click',resume);window.addEventListener('keydown',resume);return()=>{window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)}},[engine,ready]);
- useEffect(()=>()=>{channelRef.current?.close();void engine.destroy()},[engine]);
+ const disposalTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+ useEffect(()=>{
+   if(disposalTimer.current!==null){
+     clearTimeout(disposalTimer.current);
+     disposalTimer.current=null;
+   }
+   return ()=>{
+     // Strict Mode immediately re-runs setup with the same engine in development.
+     disposalTimer.current=setTimeout(()=>{
+       channelRef.current?.close();
+       void engine.destroy();
+     },0);
+   };
+ },[engine]);
  const setParameter=useCallback(<K extends keyof DspParameters>(key:K,value:DspParameters[K])=>setParameters(current=>({...current,[key]:value})),[setParameters]);
  const setElectricSettings=useCallback((values:Partial<ElectricSeaSettings>)=>setElectricSettingsState(current=>({...current,...values})),[setElectricSettingsState]);
  const setOscillator=useCallback((id:string,values:Partial<DspOscillator>)=>setParameters(current=>({...current,oscillators:current.oscillators.map(item=>item.id===id?{...item,...values}:item)})),[setParameters]);
