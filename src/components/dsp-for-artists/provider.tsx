@@ -15,11 +15,25 @@ function readStates():LessonStates{try{const current=sessionStorage.getItem(STOR
 export function DspCourseProvider({children}:{children:ReactNode}){
  const router=useSignalRouterClient(),[source]=useState(()=>new ElectricSeaSource(router));
  const[manualParameters,setParameters]=useState(baseParameters),[inputMode,setInputMode]=useState<DspInputMode>('manual'),[electricSettings,setElectricSettingsState]=useState(defaultElectricSeaSettings),[ready,setReady]=useState(false),[engine]=useState(()=>new DspEngine(baseParameters)),[audioStatus,setAudioStatus]=useState<DspEngineStatus>(()=>engine.getStatus());
- const electricSea=useSyncExternalStore(source.subscribe,source.getSnapshot,source.getSnapshot),parameters=useMemo(()=>inputMode==='electric-sea'?{...manualParameters,oscillators:electricSea.oscillators}:manualParameters,[electricSea.oscillators,inputMode,manualParameters]);
+ const electricSea=useSyncExternalStore(source.subscribe,source.getSnapshot,source.getSnapshot);
+ const slots=manualParameters.oscillators;
+ const micSlots=useMemo(()=>new Set(slots.flatMap((slot,index)=>slot.source==='mic'?[index]:[])),[slots]);
+ const parameters=useMemo(()=>{
+   if(inputMode==='manual')return manualParameters;
+   const voices=new Map(electricSea.oscillators.map(voice=>[voice.id,voice]));
+   return {...manualParameters,oscillators:slots.map((slot,index)=>{
+     if(slot.source==='mic')return slot;
+     const voice=voices.get(`electric-sea-${index+1}`);
+     return voice
+       ? {...slot,playing:true,waveform:voice.waveform,frequency:voice.frequency,phase:voice.phase,
+         levelDb:voice.levelDb,sourceVoiceKey:voice.sourceVoiceKey}
+       : {...slot,playing:false,sourceVoiceKey:undefined};
+   })};
+ },[electricSea.oscillators,inputMode,manualParameters,slots]);
  const initialized=useRef(false),activeLesson=useRef<LessonSlug|null>(null),states=useRef<LessonStates>({}),shared=useRef<Partial<DspParameters>>({}),channelRef=useRef<BroadcastChannel|null>(null),session=useRef('');
  useEffect(()=>{if(initialized.current)return;initialized.current=true;states.current=readStates();shared.current=decodeSketch(new URLSearchParams(location.search).get('sketch'));setReady(true)},[]);
  useEffect(()=>{if(inputMode==='electric-sea')return source.start()},[inputMode,source]);
- useEffect(()=>source.configure(electricSettings),[electricSettings,source]);
+ useEffect(()=>source.configure({...electricSettings,maximumVoices:slots.length},micSlots),[electricSettings,slots.length,micSlots,source]);
  useEffect(()=>{if(!ready)return;engine.configure(parameters);channelRef.current?.postMessage({type:'state',parameters})},[engine,parameters,ready]);
  useEffect(()=>{if(!ready)return;const slug=activeLesson.current;if(slug){states.current[slug]=manualParameters;sessionStorage.setItem(STORAGE,JSON.stringify(states.current))}},[manualParameters,ready]);
  useEffect(()=>engine.subscribe(frame=>channelRef.current?.postMessage({type:'analysis',frame})),[engine]);useEffect(()=>engine.subscribeStatus(setAudioStatus),[engine]);
@@ -62,7 +76,7 @@ export function DspCourseProvider({children}:{children:ReactNode}){
  const enterLesson=useCallback((slug:LessonSlug)=>{if(activeLesson.current===slug)return;const previous=activeLesson.current;if(previous)states.current[previous]=manualParameters;let next=states.current[slug]??defaultsFor(slug);if(Object.keys(shared.current).length){next=migrateLegacyMicrophone({...next,...shared.current});shared.current={};}states.current[slug]=next;activeLesson.current=slug;sessionStorage.setItem(STORAGE,JSON.stringify(states.current));setParameters(next)},[manualParameters,setParameters]);
  const resetLesson=useCallback((slug:LessonSlug)=>{const next=defaultsFor(slug);states.current[slug]=next;sessionStorage.setItem(STORAGE,JSON.stringify(states.current));if(activeLesson.current===slug)setParameters(next)},[setParameters]);
  const resetAllLessons=useCallback(()=>{const nextStates=Object.fromEntries(lessonSlugs.map(slug=>[slug,defaultsFor(slug)])) as Record<LessonSlug,DspParameters>;states.current=nextStates;sessionStorage.setItem(STORAGE,JSON.stringify(nextStates));const slug=activeLesson.current;if(slug)setParameters(nextStates[slug])},[setParameters]);
- const copyLink=useCallback(async()=>{const url=new URL(location.href);url.searchParams.set('sketch',encodeSketch(parameters));await navigator.clipboard.writeText(url.toString())},[parameters]);
+ const copyLink=useCallback(async()=>{const url=new URL(location.href);url.searchParams.set('sketch',encodeSketch(manualParameters));await navigator.clipboard.writeText(url.toString())},[manualParameters]);
  const openPresentation=useCallback(()=>{channelRef.current?.close();session.current=crypto.randomUUID();channelRef.current=new BroadcastChannel(`dsp-for-artists:${session.current}`);channelRef.current.onmessage=event=>{if(event.data?.type==='ready')channelRef.current?.postMessage({type:'state',parameters})};window.open(`/lab/dsp-for-artists/presentation?session=${session.current}`,'_blank','noopener');channelRef.current.postMessage({type:'state',parameters})},[parameters]);
  const value=useMemo(()=>({parameters,inputMode,electricSettings,electricSea,ready,engine,audioStatus,setInputMode,setElectricSettings,setParameter,setOscillator,setOscillatorCount,connectSlotMicrophone,slotMicrophoneConnected,slotMicrophonePending,slotMicrophoneError,setMonitorMuted,enterLesson,applyParameters,resetLesson,resetAllLessons,copyLink,openPresentation,channelRef}),[parameters,inputMode,electricSettings,electricSea,ready,engine,audioStatus,setInputMode,setElectricSettings,setParameter,setOscillator,setOscillatorCount,connectSlotMicrophone,slotMicrophoneConnected,slotMicrophonePending,slotMicrophoneError,setMonitorMuted,enterLesson,applyParameters,resetLesson,resetAllLessons,copyLink,openPresentation]);
  return <Context.Provider value={value}>{children}</Context.Provider>;

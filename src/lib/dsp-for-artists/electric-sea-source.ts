@@ -40,6 +40,7 @@ interface StreamSnapshot { voices: IncomingVoice[]; staleTimer: Timer }
 export class ElectricSeaSource {
   private snapshots = new Map<string, StreamSnapshot>();
   private allocator = new VoiceAllocator();
+  private micSlots: ReadonlySet<number> = new Set();
   private listeners = new Set<() => void>();
   private settings = defaultElectricSeaSettings;
   private snapshot: ElectricSeaSnapshot;
@@ -82,7 +83,8 @@ export class ElectricSeaSource {
     this.publishNow();
   }
 
-  configure(settings: ElectricSeaSettings) {
+  configure(settings: ElectricSeaSettings, micSlots: ReadonlySet<number> = new Set()) {
+    this.micSlots = micSlots;
     this.settings = {
       streamId: settings.streamId || 'all',
       baseMidiNote: finite(settings.baseMidiNote, 48, 0, 127),
@@ -144,8 +146,8 @@ export class ElectricSeaSource {
     const voices = [...this.snapshots.entries()]
       .filter(([streamId]) => this.settings.streamId === 'all' || streamId === this.settings.streamId)
       .flatMap(([, stream]) => stream.voices);
-    const allocation = this.allocator.update(voices, this.settings.maximumVoices);
-    const oscillators = allocation.allocated.map(({ key, slot, voice }) => {
+    const allocation = this.allocator.update(voices, this.settings.maximumVoices, this.micSlots);
+    const oscillators = allocation.allocated.filter(({slot}) => !this.micSlots.has(slot)).map(({ key, slot, voice }) => {
       const pitch = mapEnvironmentalPitch(voice.frequencyHz, {
         baseMidiNote: this.settings.baseMidiNote,
         pitchSpanSemitones: this.settings.pitchSpanSemitones,
@@ -171,7 +173,7 @@ export class ElectricSeaSource {
       connection: this.router.status,
       streams,
       activeVoiceCount: allocation.activeVoiceCount,
-      allocatedVoiceCount: allocation.allocated.length,
+      allocatedVoiceCount: oscillators.length,
       oscillators,
     };
     this.listeners.forEach(listener => listener());

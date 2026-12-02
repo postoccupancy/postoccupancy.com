@@ -34,7 +34,7 @@ export function voiceIdentity(voice: Pick<IncomingVoice, 'streamId' | 'id'>): st
 export class VoiceAllocator<T extends IncomingVoice = IncomingVoice> {
   private assignments = new Map<string, AllocatedVoice<T>>();
 
-  update(voices: readonly T[], maximumSlots = DEFAULT_MAXIMUM_VOICES): VoiceAllocation<T> {
+  update(voices: readonly T[], maximumSlots = DEFAULT_MAXIMUM_VOICES, reservedSlots: ReadonlySet<number> = new Set()): VoiceAllocation<T> {
     const limit = Number.isFinite(maximumSlots)
       ? Math.max(0, Math.floor(maximumSlots))
       : DEFAULT_MAXIMUM_VOICES;
@@ -59,7 +59,7 @@ export class VoiceAllocator<T extends IncomingVoice = IncomingVoice> {
 
     const usedSlots = new Set([...this.assignments.values()].map(({ slot }) => slot));
     const availableSlots = Array.from({ length: limit }, (_, slot) => slot)
-      .filter(slot => !usedSlots.has(slot));
+      .filter(slot => !usedSlots.has(slot) && !reservedSlots.has(slot));
     const waiting = [...candidates.entries()]
       .filter(([key]) => !this.assignments.has(key))
       .sort(([keyA, a], [keyB, b]) => b.confidence - a.confidence || keyA.localeCompare(keyB));

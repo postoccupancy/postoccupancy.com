@@ -258,9 +258,11 @@ test('DSP rendering caps its internal raster and reuses cached spectrum geometry
 test('Electric Sea input combines stream snapshots, limits voices, restores manual state, and cleans up',async({page})=>{
   let socket!:WebSocketRoute;const commands:Array<Record<string,unknown>>=[];
   await page.routeWebSocket('wss://rf.postoccupancy.com',ws=>{socket=ws;ws.onMessage(raw=>commands.push(JSON.parse(String(raw))))});
+  await installAudioMock(page);
   await page.goto('/lab/dsp-for-artists/audio-processing');
   const input=page.locator('[data-control-section=input]');
   await expect(page.getByRole('button',{name:'Unmute audio'})).toBeVisible();
+  await setOscillatorCount(page,2);
   await input.getByRole('button',{name:'Input: Electric Sea'}).click();
   socket.send(JSON.stringify({type:'resident_voices',device:'osc/indoor-sky/temperature',ready:true,voices:[{id:1,active:true,frequencyHz:.05,confidence:.8}]}));
   socket.send(JSON.stringify({type:'resident_voices',device:'osc/electric-sky/rms',ready:true,voices:[{id:1,active:true,frequencyHz:.1,confidence:.7}]}));
@@ -270,7 +272,8 @@ test('Electric Sea input combines stream snapshots, limits voices, restores manu
   await expect(page.getByRole('option',{name:'osc/indoor-sky/temperature'})).toBeVisible();
   await expect(page.getByRole('option',{name:'osc/electric-sky/rms'})).toBeVisible();
   await page.keyboard.press('Escape');
-  await input.getByRole('slider',{name:'Maximum Voices'}).fill('1');
+  await expect(input.getByRole('slider',{name:'Maximum Voices'})).toHaveCount(0);
+  await setOscillatorCount(page,1);
   await expect(input.getByRole('status')).toContainText('2 available · 1 allocated');
   socket.send(JSON.stringify({type:'resident_voices',device:'osc/indoor-sky/temperature',ready:false,voices:[]}));
   await expect(input.getByRole('status')).toContainText('1 available · 1 allocated');
@@ -279,6 +282,37 @@ test('Electric Sea input combines stream snapshots, limits voices, restores manu
   await expect(page.getByLabel('Frequency precise value')).toHaveValue('110');
   await page.getByRole('navigation').getByRole('link',{name:'Electric Sea',exact:true}).click();
   await expect.poll(()=>commands.some(command=>command.type==='resident_subscribe'&&command.enabled===false)).toBe(true);
+});
+
+test('Electric Sea Mic substitution keeps other slot assignments and reserves the original voice',async({page})=>{
+  let socket!:WebSocketRoute;
+  await page.routeWebSocket('wss://rf.postoccupancy.com',ws=>{socket=ws});
+  await installAudioMock(page);
+  await page.goto('/lab/dsp-for-artists/audio-processing');
+  await setOscillatorCount(page,3);
+  await selectSegment(page,'Input: Electric Sea');
+  const send=(confidence:number)=>socket.send(JSON.stringify({type:'resident_voices',device:'stream-a',ready:true,voices:[
+    {id:11,active:true,frequencyHz:.05,confidence},
+    {id:22,active:true,frequencyHz:.1,confidence:.7},
+    {id:33,active:true,frequencyHz:.2,confidence:.6},
+  ]}));
+  send(1);
+  const first=await expand(page,'oscillator-1'),third=await expand(page,'oscillator-3');
+  await expect(first.getByText('Voice ID stream-a::11')).toBeVisible();
+  await expect(first.getByText('Level -9.0 dB (confidence-derived)')).toBeVisible();
+  await expect(first.getByLabel('Level precise value')).toHaveCount(0);
+  await expect(third.getByText('Voice ID stream-a::33')).toBeVisible();
+
+  const second=await selectMicSlot(page,2);
+  await expect(second.getByText('Microphone connected')).toBeVisible();
+  await expect(page.getByText('Voice ID stream-a::22')).toHaveCount(0);
+  send(.5);
+  await expect(first.getByText('Level -15.0 dB (confidence-derived)')).toBeVisible();
+  await expect(first.getByText('Voice ID stream-a::11')).toBeVisible();
+  await expect(third.getByText('Voice ID stream-a::33')).toBeVisible();
+  await second.getByRole('button',{name:'Source: Electric Sea voice'}).click();
+  await expect(second.getByText('Voice ID stream-a::22')).toBeVisible();
+  await expect.poll(async()=>(await metrics(page)).trackStops).toBe(1);
 });
 
 test('Relative spectrum uses the median of powers and handles silent bands', () => {
