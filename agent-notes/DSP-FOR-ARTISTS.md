@@ -65,3 +65,8 @@ Core principles: one persistent workshop audio engine and canvas host across les
 ## DSP Spectrum quiet-value exclusion (2026-12-01)
 
 - Spectrum defaults to including all layer values. A shared control can exclude values below 0.0001 from Add and Multiply and their interpolation in Blend. Maximum bypasses the preference. The preference persists with lesson settings and share links.
+
+## Manual oscillator and microphone slots
+
+- In Manual Oscillators mode, each slot keeps independent synth and mic settings. Mic slots share one explicitly authorized capture stream. Each has its own low-pass filter, gain, FFT/CWT analysis, and bounded Pressure sample history. Pausing or removing the last active Mic slot releases capture. The presentation window receives processed samples by slot ID through the existing analysis stream.
+- Older DSP sketches with the standalone mic enabled migrate it into an extra slot after the saved oscillators. Up to nine slots preserve the previous eight oscillators plus mic. Restoring a sketch still requires an explicit microphone connection. Wave Interference retains its device/channel capture path.
