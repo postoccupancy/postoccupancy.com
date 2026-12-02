@@ -16,7 +16,7 @@ function Knob({label,value,min,max,step=1,unit='',log=false,onChange}:{label:str
 function IconToggle({active,label,onClick,activeIcon,idleIcon}:{active:boolean;label:string;onClick:()=>void;activeIcon:ReactNode;idleIcon:ReactNode}){return <Button size="small" color={active?'primary':'inherit'} startIcon={active?activeIcon:idleIcon} onClick={onClick} aria-pressed={active}>{label}</Button>}
 
 function OscillatorControls({oscillator,index,time,defaultExpanded}:{oscillator:DspOscillator;index:number;time:boolean;defaultExpanded:boolean}) {
-  const {setOscillator,connectSlotMicrophone,slotMicrophoneConnected} = useDspCourse();
+  const {setOscillator,connectSlotMicrophone,slotMicrophoneConnected,slotMicrophonePending,slotMicrophoneError} = useDspCourse();
   const set = (values:Partial<DspOscillator>) => setOscillator(oscillator.id,values);
   const source = oscillator.source ?? 'oscillator';
   const mic = micSettings(oscillator);
@@ -31,8 +31,10 @@ function OscillatorControls({oscillator,index,time,defaultExpanded}:{oscillator:
         set({playing:!oscillator.playing});
         if (source==='mic' && !oscillator.playing) connectSlotMicrophone();
       }} activeIcon={<Pause/>} idleIcon={<PlayArrow/>}/>
-      {source==='mic' && oscillator.playing && !slotMicrophoneConnected&&<Button size="small" onClick={connectSlotMicrophone}>Connect microphone</Button>}
+      {source==='mic' && oscillator.playing && !slotMicrophoneConnected&&<Button size="small" disabled={slotMicrophonePending} onClick={connectSlotMicrophone}>{slotMicrophonePending?'Connecting…':'Connect microphone'}</Button>}
     </Box>
+    {source==='mic' && oscillator.playing && !slotMicrophoneConnected && slotMicrophoneError&&
+      <Typography role="alert" color="error" sx={{mb:1}}>{slotMicrophoneError}</Typography>}
     {source==='mic'?<Box sx={{display:'grid',gridTemplateColumns:'repeat(3,minmax(70px,1fr))',gap:1}}>
       <Knob label="Gain" value={mic.gainDb} min={-60} max={24} step={.5} unit="dB" onChange={gainDb=>setMic({gainDb})}/>
       <Knob label="Influence" value={mic.visualInfluence} min={0} max={4} step={.05} onChange={visualInfluence=>setMic({visualInfluence})}/>

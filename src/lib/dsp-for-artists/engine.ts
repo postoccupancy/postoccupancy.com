@@ -118,6 +118,9 @@ export class DspEngine implements DspEngineContract {
   async connectSlotMicrophone() {
     if (this.slotMicRequest) return this.slotMicRequest;
     if (this.slotMicStream || this.disposed) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Microphone access requires HTTPS or localhost. Open the sketch on one of those addresses and try again.');
+    }
     this.ensureGraph();
     const context = this.context!;
     const epoch = this.slotMicEpoch;
