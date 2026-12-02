@@ -34,7 +34,7 @@ function Controls({slug}:{slug:LessonSlug}){const{parameters,inputMode,setParame
  </Box>
  <Segmented label="Pitch-to-spacing" value={parameters.pressurePitchMapping} options={[[ "Proportional",'proportional'],['Compressed','compressed']]} onChange={value=>setParameter('pressurePitchMapping',value)}/>
  <Segmented label="Field scale" value={parameters.pressureScale} options={[['Fixed','reference'],['Calibrated','calibrated']]} onChange={value=>setParameter('pressureScale',value)}/>
- {parameters.pressureScale==='reference'?<Inline label="Field width (m)" value={parameters.pressureFieldWidth} min={pressureFieldWidthRange.min} max={pressureFieldWidthRange.max} onChange={value=>setParameter('pressureFieldWidth',value)}/>:<Box><Typography color="text.secondary">Field width (m)</Typography><Typography variant="caption" component="div" color="text.disabled">Calibrate the physical scale in the presentation window.</Typography></Box>}
+ {parameters.pressureScale==='reference'?<Inline label="Field width (m)" value={parameters.pressureFieldWidth} min={pressureFieldWidthRange.min} max={pressureFieldWidthRange.max} onChange={value=>setParameter('pressureFieldWidth',value)}/>:<Box><Typography color="text.secondary">Field width (m)</Typography><Box sx={{fontSize:'12px',color:'text.disabled'}}>Calibrate the physical scale in the presentation window.</Box></Box>}
  <Inline label="Spacing (%)" value={parameters.pressureSpacing} min={5} max={400} onChange={value=>setParameter('pressureSpacing',value)}/>
  <Inline label="Visual speed (%)" value={parameters.pressureSpeed} min={.1} max={100} step={.01} onChange={value=>setParameter('pressureSpeed',value)}/>
  </Box></Section>}
