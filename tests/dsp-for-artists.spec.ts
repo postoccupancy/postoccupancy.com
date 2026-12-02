@@ -1,3 +1,4 @@
+import {pressureMotionPresets, pressureVisualFrequency, pressureWavelength} from '../src/lib/dsp-for-artists/pressure-motion';
 import {PressureHistory} from '../src/lib/dsp-for-artists/pressure-history';
 import {modelOscillatorPower} from '../src/lib/dsp-for-artists/modeled-spectrum';
 import { relativeSpectrum } from '../src/lib/relative-spectrum';
@@ -492,4 +493,51 @@ test('Historical Pressure keeps emitted waves after a source is paused', async (
   await expect.poll(pressureSpan, {timeout:6000}).toBe(0);
   await selectSegment(page, 'Visualization: Spectrum');
   await expect(page.getByRole('button', {name:'Propagation: Historical'})).toHaveCount(0);
+});
+
+test('Pressure motion presets derive phase rate from independent wavelength and speed', () => {
+  const acoustic = pressureMotionPresets.acoustic;
+  expect(pressureWavelength(110, acoustic)).toBeCloseTo(343 / 110);
+  expect(pressureVisualFrequency(110, acoustic)).toBeCloseTo(110);
+  const slow = {...acoustic, pressureSpeed: 1};
+  expect(pressureWavelength(110, slow)).toBeCloseTo(343 / 110);
+  expect(pressureVisualFrequency(110, slow) * pressureWavelength(110, slow)).toBeCloseTo(3.43);
+  expect(pressureWavelength(110, {...slow, pressureSpacing:25})).toBeCloseTo(.78);
+  const gallery = pressureMotionPresets.gallery;
+  expect(pressureWavelength(60, gallery)).toBeCloseTo(12 / 3);
+  expect(pressureWavelength(6000, gallery)).toBeCloseTo(12 / 36);
+  expect(pressureVisualFrequency(6000, gallery)).toBeCloseTo(36 / 15);
+  expect(decodeSketch(encodeSketch({...baseParameters, ...acoustic}))).toMatchObject({
+    pressureScale:'calibrated', pressureSpeed:100,
+  });
+});
+
+test('Acoustic Pressure calibration preserves crest spacing when the projection widens', async ({page}) => {
+  await page.goto('/lab/dsp-for-artists/presentation?session=pressure-calibration-test');
+  await page.evaluate(parameters => {
+    const channel = new BroadcastChannel('dsp-for-artists:pressure-calibration-test');
+    channel.onmessage = () => channel.postMessage({type:'state', parameters});
+    const connect = setInterval(() => channel.postMessage({type:'state', parameters}), 100);
+    setTimeout(() => {clearInterval(connect); channel.close();}, 2000);
+  }, {...baseParameters, ...pressureMotionPresets.acoustic, mode:'pressure',
+    pressureComposition:'combined', pressureLayerColor:'mono', pressureSpacing:25});
+  await page.getByRole('button', {name:/Calibrate physical scale/}).click();
+  // The line is 600 CSS pixels at the default viewport. A 6 m measurement yields 100 CSS px/m.
+  await page.getByRole('spinbutton', {name:'Measured length (m)'}).fill('6');
+  await page.getByRole('button', {name:'Save scale'}).click();
+  const canvas = page.locator('canvas');
+  const spacing = async () => canvas.evaluate(node => {
+    const canvas = node as HTMLCanvasElement;
+    const {width,height} = canvas;
+    const data = canvas.getContext('2d')!.getImageData(0, Math.floor(height / 2), width, 1).data;
+    const crossings: number[] = [];
+    for (let x=1; x<width; x++) if (data[4*(x-1)] < 128 && data[4*x] >= 128) crossings.push(x);
+    return crossings.length > 1 ? (crossings.at(-1)! - crossings[0]) / (crossings.length - 1) / devicePixelRatio : 0;
+  });
+  for (const width of [1000, 1440]) {
+    await page.setViewportSize({width, height:720});
+    await expect.poll(() => canvas.getAttribute('data-visual-bounds')).toMatch(new RegExp(`,${width}\\.00,`));
+    await expect.poll(spacing).toBeGreaterThan(75);
+    expect(await spacing()).toBeLessThan(81);
+  }
 });
