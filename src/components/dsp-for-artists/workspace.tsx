@@ -22,18 +22,19 @@ function OscillatorControls({oscillator,index,time,defaultExpanded}:{oscillator:
   const mic = micSettings(oscillator);
   const setMic = (values:Partial<DspMicSettings>) => set({mic:{...mic,...values}});
   return <Section title={`Oscillator ${index+1}`} testId={`oscillator-${index+1}`} defaultExpanded={defaultExpanded}>
-    <Segmented label="Source" value={source} options={[['Oscillator','oscillator'],['Mic','mic']]} onChange={next=>{
-      set({source:next});
-      if (next==='mic' && oscillator.playing) connectSlotMicrophone();
-    }}/>
-    <Box sx={{display:'flex',alignItems:'center',my:1}}>
-      <IconToggle active={oscillator.playing} label={oscillator.playing?'Pause':'Play'} onClick={()=>{
-        set({playing:!oscillator.playing});
-        if (source==='mic' && !oscillator.playing) connectSlotMicrophone();
-      }} activeIcon={<Pause/>} idleIcon={<PlayArrow/>}/>
-      {source==='mic' && oscillator.playing && !slotMicrophoneConnected&&<Button size="small" disabled={slotMicrophonePending} onClick={connectSlotMicrophone}>{slotMicrophonePending?'Connecting…':'Connect microphone'}</Button>}
+    <Segmented label="Source" value={source} options={[['Oscillator','oscillator'],['Mic','mic']]} onChange={next=>set({source:next})}/>
+    <Box sx={{display:'flex',alignItems:'center',gap:1,my:1}}>
+      {source==='mic' && !slotMicrophoneConnected
+        ? <Button size="small" variant="outlined" disabled={slotMicrophonePending} onClick={()=>{
+          set({playing:true});
+          connectSlotMicrophone();
+        }}>{slotMicrophonePending?'Connecting…':'Connect microphone'}</Button>
+        : <IconToggle active={oscillator.playing} label={oscillator.playing?'Pause':'Play'}
+          onClick={()=>set({playing:!oscillator.playing})} activeIcon={<Pause/>} idleIcon={<PlayArrow/>}/>}
+      {source==='mic' && slotMicrophoneConnected &&
+        <Typography role="status" color="text.secondary">{oscillator.playing?'Microphone connected':'Microphone paused'}</Typography>}
     </Box>
-    {source==='mic' && oscillator.playing && !slotMicrophoneConnected && slotMicrophoneError&&
+    {source==='mic' && !slotMicrophoneConnected && slotMicrophoneError&&
       <Typography role="alert" color="error" sx={{mb:1}}>{slotMicrophoneError}</Typography>}
     {source==='mic'?<Box sx={{display:'grid',gridTemplateColumns:'repeat(3,minmax(70px,1fr))',gap:1}}>
       <Knob label="Gain" value={mic.gainDb} min={-60} max={24} step={.5} unit="dB" onChange={gainDb=>setMic({gainDb})}/>

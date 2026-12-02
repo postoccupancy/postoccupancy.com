@@ -9,9 +9,12 @@ const metrics=(page:Page)=>page.evaluate(()=>(window as typeof window&{__dspMetr
 async function expand(page:Page,name:string){const section=page.locator(`[data-control-section="${name}"]`);if(await section.locator('.MuiAccordionDetails-root').isHidden())await section.getByRole('button').first().click();return section}
 async function selectSegment(page:Page,label:string){await page.getByRole('button',{name:label,exact:true}).click()}
 async function setOscillatorCount(page:Page,count:number){await page.getByRole('combobox',{name:'Oscillator count'}).click();await page.getByRole('option',{name:String(count),exact:true}).click()}
-async function selectMicSlot(page:Page,index:number){
+async function selectMicSlot(page:Page,index:number,connect=true){
+  await expect(page.locator(`[data-control-section=oscillator-${index}]`)).toBeVisible();
   const panel=await expand(page,`oscillator-${index}`);
   await panel.getByRole('button',{name:'Source: Mic',exact:true}).click();
+  const button=panel.getByRole('button',{name:'Connect microphone',exact:true});
+  if(connect && await button.isVisible()) await button.click();
   return panel;
 }
 async function planeStats(page:Page){return page.locator('canvas').evaluate(node=>{const canvas=node as HTMLCanvasElement,ctx=canvas.getContext('2d')!,bounds=(canvas.dataset.visualBounds??'0,0,1,1').split(',').map(Number),scale=canvas.width/canvas.getBoundingClientRect().width,x=Math.round((bounds[0]+bounds[2]*.1)*scale),y=Math.round((bounds[1]+bounds[3]*.1)*scale),width=Math.max(1,Math.round(bounds[2]*.8*scale)),height=Math.max(1,Math.round(bounds[3]*.8*scale)),data=ctx.getImageData(x,y,width,height).data;let minimum=255,maximum=0,sum=0,count=0;for(let index=0;index<data.length;index+=16){const value=(data[index]+data[index+1]+data[index+2])/3;minimum=Math.min(minimum,value);maximum=Math.max(maximum,value);sum+=value;count++;}return{minimum,maximum,mean:sum/count,overlays:Number(canvas.dataset.planeOverlays??0),pressureRange:(canvas.dataset.planePressureRange??'0,0').split(',').map(Number)};})}
@@ -62,7 +65,7 @@ test('three visualization choices follow FFT or CWT without replacing the canvas
 
 test('one spatial waveform path overlays every active source in every mode',async({page})=>{await installAudioMock(page);await page.goto('/lab/dsp-for-artists/audio-processing');await page.getByRole('button',{name:'Unmute audio'}).click();const canvas=page.locator('canvas');for(const mode of['Spectrum','Time','Pressure']){await selectSegment(page,`Visualization: ${mode}`);await expect.poll(async()=>await canvas.getAttribute('data-waveform-window')).toBe('12m');await expect.poll(async()=>await canvas.getAttribute('data-waveform-sources')).toBe('1')}await setOscillatorCount(page,2);const microphone=await selectMicSlot(page,2);await expect.poll(async()=>await canvas.getAttribute('data-waveform-sources')).toBe('2');const oscillatorPanel=await expand(page,'oscillator-1');await oscillatorPanel.getByRole('button',{name:'Pause'}).click();await expect.poll(async()=>await canvas.getAttribute('data-waveform-sources')).toBe('1');await microphone.getByRole('button',{name:'Pause'}).click();await expect.poll(async()=>await canvas.getAttribute('data-waveform-sources')).toBe('0')});
 
-test('Separate Spectrum tracks a live analyzer for every active source',async({page})=>{await installAudioMock(page);await page.goto('/lab/dsp-for-artists/audio-processing');await page.getByRole('button',{name:'Unmute audio'}).click();const canvas=page.locator('canvas');await expect.poll(()=>canvas.getAttribute('data-spectrum-source-analyzers')).toBe('oscillator-1');await setOscillatorCount(page,2);await expect.poll(()=>canvas.getAttribute('data-spectrum-source-analyzers')).toBe('oscillator-1,oscillator-2');const first=await expand(page,'oscillator-1');await first.getByRole('button',{name:'Pause'}).click();await expect.poll(()=>canvas.getAttribute('data-spectrum-source-analyzers')).toBe('oscillator-2');await first.getByRole('button',{name:'Source: Mic'}).click();await first.getByRole('button',{name:'Play'}).click();await expect.poll(()=>canvas.getAttribute('data-spectrum-source-analyzers')).toBe('oscillator-1,oscillator-2')});
+test('Separate Spectrum tracks a live analyzer for every active source',async({page})=>{await installAudioMock(page);await page.goto('/lab/dsp-for-artists/audio-processing');await page.getByRole('button',{name:'Unmute audio'}).click();const canvas=page.locator('canvas');await expect.poll(()=>canvas.getAttribute('data-spectrum-source-analyzers')).toBe('oscillator-1');await setOscillatorCount(page,2);await expect.poll(()=>canvas.getAttribute('data-spectrum-source-analyzers')).toBe('oscillator-1,oscillator-2');const first=await expand(page,'oscillator-1');await first.getByRole('button',{name:'Pause'}).click();await expect.poll(()=>canvas.getAttribute('data-spectrum-source-analyzers')).toBe('oscillator-2');await selectMicSlot(page,1);await expect.poll(()=>canvas.getAttribute('data-spectrum-source-analyzers')).toBe('oscillator-1,oscillator-2')});
 
 test('layer source and radial geometry update Spectrum without remounting the shared waveform',async({page})=>{await installAudioMock(page);await page.goto('/lab/dsp-for-artists/audio-processing');await page.getByRole('button',{name:'Unmute audio'}).click();const canvas=page.locator('canvas');await canvas.evaluate(node=>{(node as HTMLCanvasElement&{token?:string}).token='composition'});const oscillatorPanel=await expand(page,'oscillator-1');await oscillatorPanel.getByRole('button',{name:'Band: low'}).click();const separateImage=await canvas.evaluate(node=>(node as HTMLCanvasElement).toDataURL()),expression=await expand(page,'expression');await expect(expression.getByRole('button',{name:'Layer source: Separate sources'})).toHaveAttribute('aria-pressed','true');await selectSegment(page,'Layer source: Combined output');await page.waitForTimeout(100);expect(await canvas.evaluate(node=>(node as HTMLCanvasElement).toDataURL())).not.toBe(separateImage);await expect(expression.getByRole('button',{name:'Layer source: Combined output'})).toHaveAttribute('aria-pressed','true');const layers=await expand(page,'layers');await selectSegment(page,'Wave geometry: Radial');expect(await canvas.evaluate(node=>(node as HTMLCanvasElement&{token?:string}).token)).toBe('composition');await expect(canvas).toHaveAttribute('data-waveform-window','12m')});
 
@@ -169,12 +172,26 @@ test('mic slots share capture and retain independent settings across source chan
 test('Connect microphone reports blocked permission and retries',async({page})=>{
   await installAudioMock(page,true);
   await page.goto('/lab/dsp-for-artists/audio-processing');
-  const panel=await selectMicSlot(page,1);
+  const panel=await selectMicSlot(page,1,false);
+  await panel.getByRole('button',{name:'Connect microphone'}).click();
   await expect(panel.getByRole('alert')).toContainText('Microphone access was blocked');
   await panel.getByRole('button',{name:'Connect microphone'}).click();
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await expect(panel.getByRole('button',{name:'Connect microphone'})).toHaveCount(0);
   await expect.poll(async()=>(await metrics(page)).microphones).toBe(1);
+});
+
+test('a paused Mic slot can connect directly in the Interference lesson',async({page})=>{
+  await installAudioMock(page);
+  await page.goto('/lab/dsp-for-artists/interference-patterns');
+  const panel=await selectMicSlot(page,2,false);
+  const connect=panel.getByRole('button',{name:'Connect microphone'});
+  await expect(connect).toBeEnabled();
+  expect((await metrics(page)).microphones).toBe(0);
+  await connect.click();
+  await expect(panel.getByRole('status')).toHaveText('Microphone connected');
+  await expect.poll(async()=>(await metrics(page)).microphones).toBe(1);
+  await expect(page.locator('canvas')).toHaveAttribute('data-waveform-sources','2');
 });
 
 test('legacy microphone sketches preserve their oscillator and mic settings',()=>{
