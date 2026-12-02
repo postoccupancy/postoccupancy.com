@@ -150,6 +150,7 @@ function usesDefaultPressureMotion(parameters: DspParameters) {
 class PlaneState {
   private fieldMeters = referenceFieldMeters;
   pressureSlice = new Float64Array(0);
+  pressureLayerSlices: {values: Float32Array; color: string}[] = [];
   private motionKey = '';
   private delayScale = 1;
   private emissions = new Map<string, {source: OscillatorSource; history: PressureHistory; stoppedAt?: number}>();
@@ -188,8 +189,20 @@ class PlaneState {
     ]) : [];
     const screenSeparatedColors = parameters.rgbBlend === 'screen';
     if (this.pressureSlice.length !== size) this.pressureSlice = new Float64Array(size);
+    this.pressureLayerSlices.length = states.length;
+    for (const [index, {color}] of states.entries()) {
+      const existing = this.pressureLayerSlices[index];
+      this.pressureLayerSlices[index] = {
+        values: existing?.values.length === size ? existing.values : new Float32Array(size),
+        color: `rgba(${color.join(',')},.5)`,
+      };
+    }
     const sliceY = Math.floor(size / 2) + .5;
-    for(let pixel=0;pixel<size*size;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=historical?this.historicalPressure(state.source,sources,time,combined,parameters):sampleMixedPressure?sampleMixedPressure(time):combined?this.sumPressureSources(sources,time,parameters):this.sourceSignalAt(state.source,time,parameters);samples[index]=value;sum+=value;}if(y===sliceY)this.pressureSlice[Math.floor(x)]=sum;minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
+    for(let pixel=0;pixel<size*size;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=historical?this.historicalPressure(state.source,sources,time,combined,parameters):sampleMixedPressure?sampleMixedPressure(time):combined?this.sumPressureSources(sources,time,parameters):this.sourceSignalAt(state.source,time,parameters);samples[index]=value;sum+=value;}if(y===sliceY){
+      const column = Math.floor(x);
+      this.pressureSlice[column] = sum;
+      for (let index = 0; index < samples.length; index++) this.pressureLayerSlices[index].values[column] = samples[index];
+    }minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
       }else if(parameters.pressureComposition==='organic'){let signed=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);const strength=clamp(Math.max(0,signed)*(1+colorPulse));let weight=0,red=0,green=0,blue=0;for(let layerIndex=0;layerIndex<states.length;layerIndex++){const contribution=Math.max(0,samples[layerIndex]*gain),color=states[layerIndex].color;weight+=contribution;red+=color[0]*contribution;green+=color[1]*contribution;blue+=color[2]*contribution;}const color=weight>0?[red/weight,green/weight,blue/weight]:[0,0,0];if(screen){pixels[offset]=strength*color[0];pixels[offset+1]=strength*color[1];pixels[offset+2]=strength*color[2];}else{pixels[offset]=255-strength*(255-color[0]);pixels[offset+1]=255-strength*(255-color[1]);pixels[offset+2]=255-strength*(255-color[2]);}
       } else if (useSeparatedColors) {
         let red = screenSeparatedColors ? 0 : 255;
@@ -481,6 +494,9 @@ export class WorkshopRenderer implements DspRendererContract {
     const middle = height / 2;
     let peak = .12;
     for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+    for (const {values} of this.plane.pressureLayerSlices) {
+      for (const sample of values) peak = Math.max(peak, Math.abs(sample));
+    }
 
     ctx.save();
     ctx.fillStyle = '#fafafa';
@@ -495,17 +511,21 @@ export class WorkshopRenderer implements DspRendererContract {
     ctx.lineTo(left + width, middle);
     ctx.stroke();
 
-    ctx.strokeStyle = '#111820';
-    ctx.lineWidth = 1.5;
+    const drawTrace = (values: Float32Array | Float64Array, color: string, lineWidth: number) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.beginPath();
+      for (let index = 0; index < values.length; index++) {
+        const x = left + (index + .5 - sourceLeft) * width / sourceWidth;
+        const y = middle - values[index] / peak * height * .28;
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    };
     ctx.lineJoin = 'round';
-    ctx.beginPath();
-    for (let index = 0; index < samples.length; index++) {
-      const x = left + (index + .5 - sourceLeft) * width / sourceWidth;
-      const y = middle - samples[index] / peak * height * .28;
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
+    for (const {values, color} of this.plane.pressureLayerSlices) drawTrace(values, color, 1);
+    drawTrace(samples, '#111820', 1.5);
     ctx.restore();
 
     ctx.save();
