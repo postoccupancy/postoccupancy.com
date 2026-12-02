@@ -244,3 +244,123 @@ test('Spectrum display bands preserve native samples and narrow peaks', () => {
   expect(baseParameters.spectrumDisplayBands).toBe(256);
   expect(decodeSketch(encodeSketch({...baseParameters, spectrumDisplayBands:2}))).toMatchObject({spectrumDisplayBands:2});
 });
+
+async function selectDisplayBands(page: Page, count: number) {
+  const control = page.getByRole('combobox', {name: 'Display bands'});
+  await control.click();
+  await page.getByRole('option', {name: String(count), exact: true}).click();
+  await expect(control).toHaveText(String(count));
+}
+
+test('Spectrum display bands update the canvas and survive a sketch link', async ({page, context}) => {
+  await installAudioMock(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {writeText: async (url: string) => { document.documentElement.dataset.copiedSketch = url; }},
+    });
+  });
+  await page.goto('/lab/dsp-for-artists/audio-processing');
+  await page.getByRole('button', {name: 'Unmute audio'}).click();
+  const spectrum = await expand(page, 'spectrum');
+  const control = spectrum.getByRole('combobox', {name: 'Display bands'});
+  const canvas = page.locator('canvas[aria-label="spectrum audio visualization"]');
+  await expect(control).toHaveText('256');
+  await expect(canvas).toHaveAttribute('data-spectrum-geometry-builds', /^[1-9]/);
+  await canvas.evaluate(node => { (node as HTMLCanvasElement).dataset.testIdentity = 'original'; });
+
+  for (const mode of ['Raw', 'Relative']) {
+    await selectSegment(page, `Spectrum: ${mode}`);
+    for (const count of [2, 16, 512, 256]) {
+      const previous = Number(await canvas.getAttribute('data-spectrum-geometry-builds'));
+      await selectDisplayBands(page, count);
+      await expect.poll(async () => Number(await canvas.getAttribute('data-spectrum-geometry-builds'))).toBeGreaterThan(previous);
+      await expect(canvas).toHaveAttribute('data-test-identity', 'original');
+      await expect(spectrum.getByRole('combobox', {name: 'FFT window'})).toHaveText('2048');
+    }
+  }
+
+  await selectDisplayBands(page, 512);
+  for (const mode of ['Time', 'Pressure']) {
+    await selectSegment(page, `Visualization: ${mode}`);
+    await expect(control).toHaveCount(0);
+  }
+  await selectSegment(page, 'Visualization: Spectrum');
+  await expect(control).toHaveText('512');
+  await page.getByRole('button', {name: 'More tutorial actions'}).click();
+  await page.getByRole('menuitem', {name: 'Copy Sketch Link'}).click();
+  await expect(page.locator('html')).toHaveAttribute('data-copied-sketch', /[?&]sketch=/);
+  const shared = await context.newPage();
+  await shared.goto((await page.locator('html').getAttribute('data-copied-sketch'))!);
+  await expand(shared, 'spectrum');
+  await expect(shared.getByRole('combobox', {name: 'Display bands'})).toHaveText('512');
+});
+
+test('Spectrum display bands nine-layer benchmark', async ({page}, testInfo) => {
+  test.skip(process.env.DSP_SPECTRUM_BENCHMARK !== '1', 'Opt-in timing benchmark');
+  test.setTimeout(120_000);
+  await page.setViewportSize({width: 1440, height: 900});
+  await installAudioMock(page);
+  await page.addInitScript(() => {
+    const request = window.requestAnimationFrame.bind(window);
+    const put = CanvasRenderingContext2D.prototype.putImageData;
+    const frames: {start: number; duration: number}[] = [];
+    let frameUploaded = false;
+    CanvasRenderingContext2D.prototype.putImageData = function (...args: [ImageData, number, number] | [ImageData, number, number, number, number, number, number]) {
+      const result = Reflect.apply(put, this, args);
+      if (args[0].width === args[0].height && this.canvas.width === args[0].width) frameUploaded = true;
+      return result;
+    };
+    window.requestAnimationFrame = callback => request(timestamp => {
+      frameUploaded = false;
+      const start = performance.now();
+      callback(timestamp);
+      if (frameUploaded) frames.push({start, duration: performance.now() - start});
+    });
+    Object.defineProperty(window, '__spectrumFrames', {value: frames});
+  });
+
+  await page.goto('/lab/dsp-for-artists/audio-processing');
+  await page.getByRole('button', {name: 'Unmute audio'}).click();
+  await setOscillatorCount(page, 8);
+  const microphone = await expand(page, 'microphone');
+  await microphone.getByRole('button', {name: 'Enable'}).click();
+  await expand(page, 'spectrum');
+  const canvas = page.locator('canvas[aria-label="spectrum audio visualization"]');
+  await expect.poll(async () => (await canvas.getAttribute('data-spectrum-source-analyzers'))?.split(',').length).toBe(9);
+  await expect(canvas).toHaveAttribute('data-spectrum-source-analyzers', /microphone/);
+
+  const results = [];
+  for (const count of [256, 512, 256]) {
+    await selectDisplayBands(page, count);
+    const result = await page.evaluate(async () => {
+      const {__spectrumFrames: frames} = window as unknown as {
+        __spectrumFrames: {start: number; duration: number}[];
+      };
+      const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+      await wait(2000);
+      const start = performance.now();
+      await wait(10_000);
+      const elapsed = performance.now() - start;
+      const measured = frames.filter(frame => frame.start >= start);
+      const gaps = measured.slice(1).map((frame, index) => frame.start - measured[index].start);
+      const summarize = (values: number[]) => {
+        const sorted = [...values].sort((a, b) => a - b);
+        const percentile = (q: number) => sorted[Math.ceil(sorted.length * q) - 1] ?? null;
+        return {median: percentile(.5), p95: percentile(.95)};
+      };
+      return {
+        elapsedMs: elapsed, frames: measured.length, updatesPerSecond: measured.length / elapsed * 1000,
+        renderCallbackMs: summarize(measured.map(frame => frame.duration)),
+        canvasUpdateGapMs: summarize(gaps),
+        gapsOver75Ms: gaps.filter(gap => gap > 75).length,
+      };
+    });
+    expect(result.frames).toBeGreaterThan(2);
+    results.push({bands: count, raster: await canvas.getAttribute('data-internal-raster'), ...result});
+  }
+  expect(results[0].raster).toMatch(/^\d+x\d+$/);
+  expect(new Set(results.map(result => result.raster)).size).toBe(1);
+  const report = JSON.stringify(results, null, 2);
+  await testInfo.attach('spectrum-display-bands-timing', {body: report, contentType: 'application/json'});
+  console.log(report);
+});
