@@ -149,6 +149,7 @@ function usesDefaultPressureMotion(parameters: DspParameters) {
 
 class PlaneState {
   private fieldMeters = referenceFieldMeters;
+  pressureSlice = new Float64Array(0);
   private motionKey = '';
   private delayScale = 1;
   private emissions = new Map<string, {source: OscillatorSource; history: PressureHistory; stoppedAt?: number}>();
@@ -186,7 +187,9 @@ class PlaneState {
       color.map(value => value + (255 - value) * .85),
     ]) : [];
     const screenSeparatedColors = parameters.rgbBlend === 'screen';
-    for(let pixel=0;pixel<size*size;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=historical?this.historicalPressure(state.source,sources,time,combined,parameters):sampleMixedPressure?sampleMixedPressure(time):combined?this.sumPressureSources(sources,time,parameters):this.sourceSignalAt(state.source,time,parameters);samples[index]=value;sum+=value;}minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
+    if (this.pressureSlice.length !== size) this.pressureSlice = new Float64Array(size);
+    const sliceY = Math.floor(size / 2) + .5;
+    for(let pixel=0;pixel<size*size;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=historical?this.historicalPressure(state.source,sources,time,combined,parameters):sampleMixedPressure?sampleMixedPressure(time):combined?this.sumPressureSources(sources,time,parameters):this.sourceSignalAt(state.source,time,parameters);samples[index]=value;sum+=value;}if(y===sliceY)this.pressureSlice[Math.floor(x)]=sum;minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
       }else if(parameters.pressureComposition==='organic'){let signed=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);const strength=clamp(Math.max(0,signed)*(1+colorPulse));let weight=0,red=0,green=0,blue=0;for(let layerIndex=0;layerIndex<states.length;layerIndex++){const contribution=Math.max(0,samples[layerIndex]*gain),color=states[layerIndex].color;weight+=contribution;red+=color[0]*contribution;green+=color[1]*contribution;blue+=color[2]*contribution;}const color=weight>0?[red/weight,green/weight,blue/weight]:[0,0,0];if(screen){pixels[offset]=strength*color[0];pixels[offset+1]=strength*color[1];pixels[offset+2]=strength*color[2];}else{pixels[offset]=255-strength*(255-color[0]);pixels[offset+1]=255-strength*(255-color[1]);pixels[offset+2]=255-strength*(255-color[2]);}
       } else if (useSeparatedColors) {
         let red = screenSeparatedColors ? 0 : 255;
@@ -440,14 +443,15 @@ export class WorkshopRenderer implements DspRendererContract {
     this.dirty = true;
   }
   resize(width:number,height:number,pixelRatio:number){const nextWidth=Math.max(1,width),nextHeight=Math.max(1,height),nextRatio=Math.max(1,pixelRatio),logicalChanged=nextWidth!==this.width||nextHeight!==this.height||nextRatio!==this.pixelRatio;this.width=nextWidth;this.height=nextHeight;this.pixelRatio=nextRatio;if(logicalChanged)this.dirty=true;if(this.canvas.width!==Math.round(nextWidth*nextRatio)||this.canvas.height!==Math.round(nextHeight*nextRatio)){this.canvas.width=Math.round(nextWidth*nextRatio);this.canvas.height=Math.round(nextHeight*nextRatio);this.context.setTransform(nextRatio,0,0,nextRatio,0,0);this.dirty=true;}}
-  render(now:number){if(!Number.isFinite(now)||!this.dirty)return;this.dirty=false;const p=this.parameters,waveformHeight=this.waveformHeight(),size=this.rasterSize(waveformHeight),plane=p.mode==='pressure',sources=visualSources(p);this.canvas.dataset.layerDirections=sources.map((source,index)=>layerDirectionDegrees(source.direction,index,sources.length,p)).join(',');this.canvas.dataset.layerOrigins=sources.map((_,index)=>{const origin=layerOrigin(index,sources.length,p);return`${origin.x.toFixed(2)}:${origin.y.toFixed(2)}`}).join(',');this.context.fillStyle='#050919';this.context.fillRect(0,0,this.width,this.height);if(plane){this.renderPressure(p,size,waveformHeight);const diagnostics=this.plane.diagnostics();delete this.canvas.dataset.planeOverlays;this.canvas.dataset.planePressureRange=diagnostics.range.join(',');this.canvas.dataset.planeMicrophoneLagSamples=String(diagnostics.microphoneLagSamples);}else if(p.mode==='timeFrequency')this.renderHistory(size,waveformHeight);else this.renderSpectrum(size,waveformHeight);this.renderWaveform(waveformHeight);}
+  render(now:number){if(!Number.isFinite(now)||!this.dirty)return;this.dirty=false;const p=this.parameters,waveformHeight=this.waveformHeight(),size=this.rasterSize(waveformHeight),plane=p.mode==='pressure',sources=visualSources(p);this.canvas.dataset.layerDirections=sources.map((source,index)=>layerDirectionDegrees(source.direction,index,sources.length,p)).join(',');this.canvas.dataset.layerOrigins=sources.map((_,index)=>{const origin=layerOrigin(index,sources.length,p);return`${origin.x.toFixed(2)}:${origin.y.toFixed(2)}`}).join(',');this.context.fillStyle='#050919';this.context.fillRect(0,0,this.width,this.height);if(plane){this.renderPressure(p,size,waveformHeight);const diagnostics=this.plane.diagnostics();delete this.canvas.dataset.planeOverlays;this.canvas.dataset.planePressureRange=diagnostics.range.join(',');this.canvas.dataset.planeMicrophoneLagSamples=String(diagnostics.microphoneLagSamples);}else {if(p.mode==='timeFrequency')this.renderHistory(size,waveformHeight);else this.renderSpectrum(size,waveformHeight);this.renderWaveform(waveformHeight);}}
   destroy(){this.fftRaster.width=this.fftRaster.height=this.historyRaster.width=this.historyRaster.height=0;}
 
   private renderPressure(parameters: DspParameters, size: number, waveformHeight: number) {
     const calibration = parameters.pressureScale === 'calibrated' ? this.calibration : null;
     if (!calibration) {
       this.plane.resize(size, parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters);
-      this.drawContained(this.plane.render(parameters), waveformHeight);
+      const {x, y, side} = this.drawContained(this.plane.render(parameters), waveformHeight);
+      this.renderPressureSlice(waveformHeight, x, side, y + (Math.floor(size / 2) + .5) * side / size, 0, size);
       return;
     }
 
@@ -465,6 +469,63 @@ export class WorkshopRenderer implements DspRendererContract {
     this.context.drawImage(field, (raster-cropWidth)/2, (raster-cropHeight)/2, cropWidth, cropHeight,
       0, waveformHeight, this.width, height);
     this.canvas.dataset.visualBounds = [0,waveformHeight,this.width,height].map(value=>value.toFixed(2)).join(',');
+    const sliceY = Math.floor(raster / 2) + .5;
+    this.renderPressureSlice(waveformHeight, 0, this.width,
+      waveformHeight + (sliceY - (raster - cropHeight) / 2) * height / cropHeight,
+      (raster - cropWidth) / 2, cropWidth);
+  }
+
+  private renderPressureSlice(height: number, left: number, width: number, row: number, sourceLeft: number, sourceWidth: number) {
+    delete this.canvas.dataset.waveformWindow;
+    delete this.canvas.dataset.waveformSources;
+    if (height <= 0 || width <= 0) return;
+    const ctx = this.context;
+    const samples = this.plane.pressureSlice;
+    const middle = height / 2;
+    let peak = .12;
+    for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+
+    ctx.save();
+    ctx.fillStyle = '#fafafa';
+    ctx.fillRect(0, 0, this.width, height);
+    ctx.beginPath();
+    ctx.rect(left, 0, width, height);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(40,48,58,.24)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(left, middle);
+    ctx.lineTo(left + width, middle);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#111820';
+    ctx.lineWidth = 1.5;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let index = 0; index < samples.length; index++) {
+      const x = left + (index + .5 - sourceLeft) * width / sourceWidth;
+      const y = middle - samples[index] / peak * height * .28;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.font = '11px sans-serif';
+    ctx.fillStyle = '#38414b';
+    ctx.fillText('Pressure cross-section', 8, 13);
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(left, row);
+    ctx.lineTo(left + width, row);
+    ctx.strokeStyle = 'rgba(0,0,0,.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.72)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
   }
 
   private renderSpectrum(size:number,waveformHeight:number){const p=this.parameters,channels=this.spectral.allValues(p);if(!this.fftImage||this.fftImage.width!==size)this.fftImage=new ImageData(size,size);const data=this.fftImage.data,visible=visualSources(p),layers=this.spectrumGeometry(size,p,visible),layerValues=p.spectrumSource==='modeled'?this.modeledLayerValues(layers.length):p.layerSource==='separate'?[...p.oscillators.filter(source=>source.playing).map(source=>this.sourceSpectral.get(source.id)?.allValues(p)[source.band]??this.emptySpectrum),...(p.microphone.enabled?[this.sourceSpectral.get('microphone')?.allValues(p).raw??this.emptySpectrum]:[])]:layers.map(()=>channels.raw),samples=new Float32Array(layers.length);
@@ -539,7 +600,7 @@ export class WorkshopRenderer implements DspRendererContract {
 
   private waveformHeight(){return this.frame?.waveform.length?Math.max(58,Math.min(86,this.height*.14)):0;}
   private rasterSize(waveformHeight:number){const side=Math.min(this.width,this.height-waveformHeight),size=Math.max(2,Math.round(Math.min(side*this.pixelRatio,480)));this.canvas.dataset.internalRaster=`${size}x${size}`;return size;}
-  private drawContained(source:HTMLCanvasElement,waveformHeight:number){const availableHeight=this.height-waveformHeight,side=Math.min(this.width,availableHeight),x=(this.width-side)/2,y=waveformHeight+(availableHeight-side)/2;this.context.imageSmoothingEnabled=true;this.context.imageSmoothingQuality='high';this.context.drawImage(source,x,y,side,side);this.canvas.dataset.visualBounds=[x,y,side,side].map(value=>value.toFixed(2)).join(',');}
+  private drawContained(source:HTMLCanvasElement,waveformHeight:number){const availableHeight=this.height-waveformHeight,side=Math.min(this.width,availableHeight),x=(this.width-side)/2,y=waveformHeight+(availableHeight-side)/2;this.context.imageSmoothingEnabled=true;this.context.imageSmoothingQuality='high';this.context.drawImage(source,x,y,side,side);this.canvas.dataset.visualBounds=[x,y,side,side].map(value=>value.toFixed(2)).join(',');return {x,y,side};}
 
   private renderWaveform(height:number){const frame=this.frame;if(!frame||!height)return;const points=Math.max(2,Math.ceil(this.width*this.pixelRatio)),duration=.05,end=frame.timestamp/1000,p=this.parameters,traces:Array<{values:Float32Array;color:string}> = [],anchors=palettes[p.palette]??palettes.spectral;for(let sourceIndex=0;sourceIndex<p.oscillators.length;sourceIndex++){const source=p.oscillators[sourceIndex];if(!source.playing)continue;const values=new Float32Array(points);for(let index=0;index<points;index++)values[index]=modeledOscillatorPressureAtListener(source,end-duration+duration*index/(points-1));const color=hexRgb(anchors[sourceIndex%anchors.length]);traces.push({values,color:`rgba(${color[0]},${color[1]},${color[2]},.5)`});}if(p.microphone.enabled&&frame.microphoneWaveform?.length){const values=new Float32Array(points),input=frame.microphoneWaveform,delay=virtualListenerDistanceMeters(p.microphone.direction)/SOUND_SPEED_METERS_PER_SECOND;for(let index=0;index<points;index++){const offset=-duration+duration*index/(points-1)-delay,position=input.length-1+offset*frame.sampleRate,left=Math.floor(position),fraction=position-left;if(left>=0&&left+1<input.length)values[index]=input[left]+(input[left+1]-input[left])*fraction;}traces.push({values,color:'rgba(54,91,76,.48)'});}const combined=new Float32Array(points);for(const trace of traces)for(let index=0;index<points;index++)combined[index]+=trace.values[index];let peak=.12;for(const trace of traces)for(const value of trace.values)peak=Math.max(peak,Math.abs(value));for(const value of combined)peak=Math.max(peak,Math.abs(value));const middle=height/2,ctx=this.context,gain=height*.34/peak;ctx.fillStyle='rgba(250,250,250,.96)';ctx.fillRect(0,0,this.width,height);ctx.strokeStyle='rgba(40,48,58,.24)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,middle+.5);ctx.lineTo(this.width,middle+.5);ctx.stroke();const draw=(values:Float32Array,color:string,width:number)=>{ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineJoin='round';ctx.beginPath();for(let index=0;index<points;index++){const x=index/(points-1)*this.width,y=middle-values[index]*gain;if(index)ctx.lineTo(x,y);else ctx.moveTo(x,y);}ctx.stroke()};for(const trace of traces)draw(trace.values,trace.color,1);draw(combined,'#111820',1.8);this.canvas.dataset.waveformSources=String(traces.length);this.canvas.dataset.waveformWindow='50ms';ctx.fillStyle='#38414b';ctx.font='11px sans-serif';ctx.fillText('virtual-listener pressure',8,13);ctx.textAlign='right';ctx.fillText('50 ms',this.width-8,height-7);ctx.textAlign='start';}
 }
