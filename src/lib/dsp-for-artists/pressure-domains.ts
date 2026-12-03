@@ -71,11 +71,19 @@ export class PressureDomains {
       let sample = index;
       if (cleanup) {
         readNeighbors(index,x,y);
-        let best = 0;
-        for (const candidate of neighbors) {
-          let count = 0;
-          for (const neighbor of neighbors) count += Number(owners[candidate] === owners[neighbor]);
-          if (count > best) { best = count; sample = candidate; }
+        const center = owners[index];
+        const centerCount = 1 + Number(owners[neighbors[1]] === center) + Number(owners[neighbors[2]] === center)
+          + Number(owners[neighbors[3]] === center) + Number(owners[neighbors[4]] === center);
+        // A center majority already wins, including ties under the current rule.
+        if (centerCount < 3) {
+          let best = centerCount;
+          for (let candidate=1;candidate<5;candidate++) {
+            const owner = owners[neighbors[candidate]];
+            if (owner === center) continue;
+            let count = 0;
+            for (let neighbor=1;neighbor<5;neighbor++) count += Number(owners[neighbors[neighbor]] === owner);
+            if (count > best) { best = count; sample = neighbors[candidate]; }
+          }
         }
         if (owners[sample] !== owners[index]) {
           const owner = owners[sample];
@@ -101,10 +109,19 @@ export class PressureDomains {
         red += adjacent>>16; green += (adjacent>>8)&255; blue += adjacent&255; count++;
       }
       const mix = count * softening / 4;
-      const phaseAt = (sample: number) => previous[sample] === owner ? finalPhases[sample] : phase;
-      const gradient = (Math.abs(phaseAt(neighbors[2])-phaseAt(neighbors[1])) +
-        Math.abs(phaseAt(neighbors[4])-phaseAt(neighbors[3]))) * .35;
-      const coverage = owner < 0 ? 0 : hard ? zeroCrossingCoverage(phase,gradient) : clamp(phase);
+      let coverage = 0;
+      if (owner >= 0) {
+        if (hard) {
+          const left = neighbors[1], right = neighbors[2], top = neighbors[3], bottom = neighbors[4];
+          const dx = (previous[right] === owner ? finalPhases[right] : phase)
+            - (previous[left] === owner ? finalPhases[left] : phase);
+          const dy = (previous[bottom] === owner ? finalPhases[bottom] : phase)
+            - (previous[top] === owner ? finalPhases[top] : phase);
+          coverage = zeroCrossingCoverage(phase,(Math.abs(dx)+Math.abs(dy))*.35);
+        } else {
+          coverage = clamp(phase);
+        }
+      }
       const offset = index*4;
       pixels[offset] = Math.round(5 + ((color>>16)*(1-mix) + (count ? red/count*mix : 0)-5)*coverage);
       pixels[offset+1] = Math.round(9 + (((color>>8)&255)*(1-mix) + (count ? green/count*mix : 0)-9)*coverage);

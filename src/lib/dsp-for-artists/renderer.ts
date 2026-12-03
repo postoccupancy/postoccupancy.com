@@ -235,6 +235,8 @@ class PlaneState {
   private pulseEnvelope=0;
   private imageData:ImageData|null=null;
   private domains = new PressureDomains();
+  private domainGeometryKey = '';
+  private domainTravel: {seconds: Float64Array; maximum: number}[] = [];
   private edgePressure: Float64Array | undefined;
   private canvas=document.createElement('canvas');
   private context:CanvasRenderingContext2D;
@@ -296,13 +298,21 @@ class PlaneState {
     const domainScores = domainFrame ? new Float64Array(states.length) : null;
     const domainPhases = domainFrame ? new Float64Array(states.length) : null;
     const pixelColors = domainFrame || frequencyColor ? new Uint32Array(states.length) : null;
-    const sampledColors = frequencyColor ? states.map(() => [0,0,0]) : null;
+    const sampledColors = frequencyColor && !domainFrame ? states.map(() => [0,0,0]) : null;
     const staticColors = pixelColors ? states.map(({color}) => (Math.round(color[0])<<16)|(Math.round(color[1])<<8)|Math.round(color[2])) : [];
     const currentFrequencyColors = frequencyColor ? sources.map(source =>
       source.kind === 'oscillator' ? emissionFrequencyColor(source.emittedHz) : undefined) : [];
     if (domainFrame) this.domains.begin(size,JSON.stringify(sources.map(source =>
       source.kind === 'oscillator' ? ['oscillator',this.emissionKey(source)] : ['mic',source.id])));
-    else if (!sliceOnly) this.domains.begin(0,'');
+    else if (!sliceOnly) {
+      this.domains.begin(0,'');
+      this.domainGeometryKey = '';
+      this.domainTravel = [];
+    }
+    const domainSamplers = domainScores && domainPhases && pixelColors
+      ? this.prepareDomainSamplers(states, historical, frequencyColor, currentFrequencyColors,
+        staticColors, domainScores, domainPhases, pixelColors)
+      : null;
     const sampleMixedPressure = !sliceOnly && !historical && combined && usesDefaultPressureMotion(parameters)
       ? this.prepareMixedPressure(sources, states.map(state => state.geometry))
       : null;
@@ -325,7 +335,13 @@ class PlaneState {
     const sliceY = Math.floor(size / 2) + .5;
     const firstPixel = sliceOnly ? Math.floor(sliceY) * size : 0;
     const endPixel = sliceOnly ? firstPixel + size : size * size;
-    for(let pixel=firstPixel;pixel<endPixel;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=historical?this.historicalPressure(state.source,sources,time,combined):sampleMixedPressure?sampleMixedPressure(time):combined?this.sumPressureSources(sources,time):this.sourceSignalAt(state.source,time);samples[index]=value;sum+=value;
+    for(let pixel=firstPixel;pixel<endPixel;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){if (domainSamplers) {
+        const value = domainSamplers[index](pixel);
+        samples[index] = value;
+        sum += value;
+        continue;
+      }
+      const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=historical?this.historicalPressure(state.source,sources,time,combined):sampleMixedPressure?sampleMixedPressure(time):combined?this.sumPressureSources(sources,time):this.sourceSignalAt(state.source,time);samples[index]=value;sum+=value;
       if (pixelColors) {
         const source = state.source;
         const emissionTime = this.elapsed - Math.abs(this.elapsed-time)*this.delayScale;
@@ -338,14 +354,6 @@ class PlaneState {
         if (sampledColors) {
           const rgb = sampledColors[index];
           rgb[0]=color>>16;rgb[1]=(color>>8)&255;rgb[2]=color&255;
-        }
-        if (domainScores && domainPhases) {
-          const amplitude = source.kind === 'microphone'
-            ? (source.history ? source.history.amplitude * source.influence : 0)
-            : historical ? emission?.amplitude ?? 0 : state.amplitude;
-          const phase = amplitude > 0 ? clamp(value/amplitude,-1,1) : 0;
-          domainScores[index] = amplitude * (.7 + .3 * Math.abs(phase));
-          domainPhases[index] = phase;
         }
       }
     }if(y===sliceY){
@@ -514,6 +522,100 @@ class PlaneState {
     const emission = this.emissions.get(this.emissionKey(source))?.history.at(emissionTime);
     if (!emission?.amplitude) return 0;
     return emission.amplitude * oscillatorPressure(emission.waveform, emission.frequency, emissionTime - emission.time - (source.alignmentOffset ?? 0), emission.phase);
+  }
+
+  private prepareDomainSamplers(
+    states: {source:PhysicalSource; geometry:ReturnType<PlaneState['geometry']>; amplitude:number}[],
+    historical: boolean,
+    frequencyColor: boolean,
+    currentColors: (number | undefined)[],
+    staticColors: number[],
+    scores: Float64Array,
+    phases: Float64Array,
+    colors: Uint32Array,
+  ) {
+    const size = this.size;
+    const key = JSON.stringify([size,states.map(state => state.geometry)]);
+    if (key !== this.domainGeometryKey) {
+      this.domainGeometryKey = key;
+      this.domainTravel = states.map(({geometry}) => {
+        const seconds = new Float64Array(size*size);
+        let maximum = 0;
+        for (let pixel=0;pixel<seconds.length;pixel++) {
+          const x = pixel % size + .5, y = Math.floor(pixel / size) + .5;
+          const travel = this.distanceMeters(x,y,geometry) / SOUND_SPEED_METERS_PER_SECOND;
+          seconds[pixel] = travel;
+          maximum = Math.max(maximum,Math.abs(travel));
+        }
+        return {seconds,maximum};
+      });
+    }
+    const elapsed = this.elapsed;
+    const delayScale = this.delayScale;
+    return states.map(({source,amplitude},index) => {
+      const {seconds,maximum} = this.domainTravel[index];
+      const fallbackColor = currentColors[index] ?? staticColors[index];
+      const write = (value:number,level:number,color:number) => {
+        const phase = level > 0 ? clamp(value/level,-1,1) : 0;
+        scores[index] = level * (.7 + .3*Math.abs(phase));
+        phases[index] = phase;
+        colors[index] = color;
+        return value;
+      };
+      if (source.kind === 'microphone') {
+        const level = (source.history?.amplitude ?? 0)*source.influence;
+        return (pixel:number) => write(this.sourceSignalAt(source,elapsed-seconds[pixel]),level,fallbackColor);
+      }
+      const {oscillator} = source;
+      const alignment = source.alignmentOffset ?? 0;
+      if (!historical) {
+        const phase = oscillator.phase*Math.PI/180;
+        return (pixel:number) => {
+          const time = elapsed-seconds[pixel];
+          const sampleTime = delayScale === 1 ? time : elapsed+(time-elapsed)*delayScale;
+          const value = amplitude*oscillatorPressure(oscillator.waveform,oscillator.frequency,sampleTime-alignment,phase);
+          return write(value,amplitude,fallbackColor);
+        };
+      }
+      const history = this.emissions.get(this.emissionKey(source))?.history;
+      if (!history) return () => write(0,0,fallbackColor);
+
+      // Index emission segments by travel time. Buckets that straddle an emission
+      // use the original lookup so phase and color remain exact at transitions.
+      const bucketCount = 2048;
+      const step = maximum*delayScale/bucketCount || 1;
+      const colorByEmission = new Map<number,number>();
+      const colorFor = (emission: NonNullable<ReturnType<PressureHistory['at']>>) => {
+        if (!frequencyColor) return fallbackColor;
+        let color = colorByEmission.get(emission.emittedHz);
+        if (color === undefined) {
+          color = emissionFrequencyColor(emission.emittedHz);
+          colorByEmission.set(emission.emittedHz,color);
+        }
+        return color;
+      };
+      const buckets = Array.from({length:bucketCount+1},(_,bucket) => {
+        const emission = history.at(elapsed-bucket*step);
+        return {emission,color:emission ? colorFor(emission) : fallbackColor};
+      });
+      return (pixel:number) => {
+        const time = elapsed-seconds[pixel];
+        const delay = Math.abs(elapsed-time)*delayScale;
+        const bucket = Math.min(bucketCount-1,Math.floor(delay/step));
+        const entry = buckets[bucket];
+        const emissionTime = elapsed-delay;
+        // Use a one-sample bracket on both sides to absorb rounding at bucket edges.
+        const emission = buckets[Math.max(0,bucket-1)].emission === entry.emission &&
+          buckets[bucket+1].emission === entry.emission && delay <= bucketCount*step
+          ? entry.emission : history.at(emissionTime);
+        if (!emission) return write(0,0,fallbackColor);
+        const color = emission === entry.emission ? entry.color : colorFor(emission);
+        if (!emission.amplitude) return write(0,0,color);
+        const value = emission.amplitude*oscillatorPressure(emission.waveform,emission.frequency,
+          emissionTime-emission.time-alignment,emission.phase);
+        return write(value,emission.amplitude,color);
+      };
+    });
   }
 
   private prepareMixedPressure(
