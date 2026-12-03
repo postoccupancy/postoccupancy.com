@@ -1,4 +1,5 @@
 import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond } from './pressure-motion';
+import { emissionFrequencyColor, PressureDomains, zeroCrossingCoverage } from './pressure-domains';
 import { PressureHistory } from './pressure-history';
 import { modelOscillatorPower, spectrumPowerToDb } from './modeled-spectrum';
 import { relativeSpectrum } from '../relative-spectrum';
@@ -104,7 +105,7 @@ const SOUND_SPEED_METERS_PER_SECOND=soundSpeedMetersPerSecond;
 const PLANE_SPATIAL_SCALE_METERS=referenceFieldMeters;
 const PLANE_PLAYBACK_RATE=pressureClockRate;
 const VIRTUAL_LISTENER={x:.25,y:.15};
-type PhysicalSource=({kind:'oscillator';oscillator:DspOscillator; alignmentOffset?: number}|{kind:'microphone';id:string;influence:number;history?:MicHistory})&{direction:number;index:number;count:number};
+type PhysicalSource=({kind:'oscillator';oscillator:DspOscillator; emittedHz:number; alignmentOffset?: number}|{kind:'microphone';id:string;influence:number;history?:MicHistory})&{direction:number;index:number;count:number};
 
 export function layerDirectionDegrees(sourceDirection:number,index:number,count:number,parameters:Pick<DspParameters,'layerLayout'|'layerRotation'|'angleStep'|'angleOffset'>){if(parameters.layerLayout==='line')return sourceDirection+parameters.angleOffset;const direction=parameters.layerRotation==='even'?index*360/Math.max(1,count):parameters.layerRotation==='fixed'?index*parameters.angleStep:0;return direction+parameters.angleOffset;}
 export function layerOrigin(index:number,count:number,parameters:Pick<DspParameters,'layerLayout'|'layoutRadius'|'xSpacing'|'ySpacing'|'layerRotation'|'angleStep'|'angleOffset'>){if(parameters.layerLayout==='circle'){const angle=layerDirectionDegrees(0,index,count,parameters)*Math.PI/180;return{x:parameters.layoutRadius*Math.cos(angle),y:parameters.layoutRadius*Math.sin(angle)};}const offset=index-(count-1)/2;return{x:offset*parameters.xSpacing,y:offset*parameters.ySpacing};}
@@ -160,6 +161,7 @@ class MicHistory {
   oldest = 0;
   playhead = 0;
   reference = .02;
+  amplitude = 0;
 
   constructor(readonly rate:number) {
     this.samples = new Float32Array(Math.round(rate*8));
@@ -175,6 +177,7 @@ class MicHistory {
     this.oldest = Math.max(0,this.write-this.samples.length);
     this.playhead = this.write-2;
     const level = Math.max(Math.sqrt(energy/block.length)*2.5,peak*.35);
+    this.amplitude = level;
     const silent = level < .0015;
     const target = silent ? .02 : Math.max(.006,level);
     const tau = silent ? .12 : target > this.reference ? .025 : .35;
@@ -199,12 +202,24 @@ export function renderZeroCrossing(pixels: Uint8ClampedArray, pressure: Float64A
       const bottom = pressure[Math.min(size-1,y+1) * size + x];
       // Match Wave Interference's local gradient and smoothstep transition.
       const gradient = (Math.abs(right-left) + Math.abs(bottom-top)) * .35;
-      const unit = gradient === 0 ? Number(pressure[index] >= 0) : clamp(.5 + pressure[index]/gradient);
-      const tone = Math.round(255 * unit * unit * (3-2*unit));
+      const tone = Math.round(255 * zeroCrossingCoverage(pressure[index],gradient));
       const offset = index * 4;
       pixels[offset] = pixels[offset+1] = pixels[offset+2] = tone;
     }
   }
+}
+
+function frequencyTint(samples: Float32Array, colors: number[][], pressure: number) {
+  let weight = 0, red = 0, green = 0, blue = 0;
+  for (let i=0;i<samples.length;i++) {
+    const amount = Math.abs(samples[i]);
+    weight += amount;
+    red += colors[i][0]*amount; green += colors[i][1]*amount; blue += colors[i][2]*amount;
+  }
+  return weight > 0 ? [red,green,blue].map(channel => {
+    const value = channel/weight;
+    return pressure < 0 ? value*(1+pressure) : value+(255-value)*pressure;
+  }) : [127.5,127.5,127.5];
 }
 
 class PlaneState {
@@ -219,6 +234,7 @@ class PlaneState {
   private previous=0;
   private pulseEnvelope=0;
   private imageData:ImageData|null=null;
+  private domains = new PressureDomains();
   private edgePressure: Float64Array | undefined;
   private canvas=document.createElement('canvas');
   private context:CanvasRenderingContext2D;
@@ -272,12 +288,26 @@ class PlaneState {
     if (zeroCrossing && this.edgePressure?.length !== size * size) this.edgePressure = new Float64Array(size * size);
     const edgePressure = zeroCrossing ? this.edgePressure : undefined;
     const historical = parameters.pressurePropagation === 'historical';
-    const combined = parameters.layerSource === 'combined' && sources.length > 1;
+    const dominant = parameters.pressureComposition === 'domains';
+    const domainFrame = dominant && !sliceOnly;
+    const frequencyColor = !sliceOnly && parameters.pressureLayerColor === 'emission-frequency';
+    const showSourceColors = parameters.pressureLayerColor !== 'mono';
+    const combined = !dominant && parameters.layerSource === 'combined' && sources.length > 1;
+    const domainScores = domainFrame ? new Float64Array(states.length) : null;
+    const domainPhases = domainFrame ? new Float64Array(states.length) : null;
+    const pixelColors = domainFrame || frequencyColor ? new Uint32Array(states.length) : null;
+    const sampledColors = frequencyColor ? states.map(() => [0,0,0]) : null;
+    const staticColors = pixelColors ? states.map(({color}) => (Math.round(color[0])<<16)|(Math.round(color[1])<<8)|Math.round(color[2])) : [];
+    const currentFrequencyColors = frequencyColor ? sources.map(source =>
+      source.kind === 'oscillator' ? emissionFrequencyColor(source.emittedHz) : undefined) : [];
+    if (domainFrame) this.domains.begin(size,JSON.stringify(sources.map(source =>
+      source.kind === 'oscillator' ? ['oscillator',this.emissionKey(source)] : ['mic',source.id])));
+    else if (!sliceOnly) this.domains.begin(0,'');
     const sampleMixedPressure = !sliceOnly && !historical && combined && usesDefaultPressureMotion(parameters)
       ? this.prepareMixedPressure(sources, states.map(state => state.geometry))
       : null;
-    const useSeparatedColors = parameters.pressureComposition === 'separated' && parameters.pressureLayerColor === 'source';
-    const sourceColorStops = useSeparatedColors ? states.map(({color}) => [
+    const useSeparatedColors = parameters.pressureComposition === 'separated' && showSourceColors;
+    const sourceColorStops = useSeparatedColors && !frequencyColor ? states.map(({color}) => [
       color.map(value => value * .15),
       color,
       color.map(value => value + (255 - value) * .85),
@@ -295,12 +325,40 @@ class PlaneState {
     const sliceY = Math.floor(size / 2) + .5;
     const firstPixel = sliceOnly ? Math.floor(sliceY) * size : 0;
     const endPixel = sliceOnly ? firstPixel + size : size * size;
-    for(let pixel=firstPixel;pixel<endPixel;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=historical?this.historicalPressure(state.source,sources,time,combined):sampleMixedPressure?sampleMixedPressure(time):combined?this.sumPressureSources(sources,time):this.sourceSignalAt(state.source,time);samples[index]=value;sum+=value;}if(y===sliceY){
+    for(let pixel=firstPixel;pixel<endPixel;pixel++){const y=Math.floor(pixel/size)+.5,x=pixel%size+.5,offset=pixel*4;let sum=0;for(let index=0;index<states.length;index++){const state=states[index],time=travelingWaveTime(this.elapsed,this.distanceMeters(x,y,state.geometry)),value=historical?this.historicalPressure(state.source,sources,time,combined):sampleMixedPressure?sampleMixedPressure(time):combined?this.sumPressureSources(sources,time):this.sourceSignalAt(state.source,time);samples[index]=value;sum+=value;
+      if (pixelColors) {
+        const source = state.source;
+        const emissionTime = this.elapsed - Math.abs(this.elapsed-time)*this.delayScale;
+        const emission = historical && source.kind === 'oscillator'
+          ? this.emissions.get(this.emissionKey(source))?.history.at(emissionTime) : undefined;
+        const color = frequencyColor && emission
+          ? emissionFrequencyColor(emission.emittedHz)
+          : currentFrequencyColors[index] ?? staticColors[index];
+        pixelColors[index] = color;
+        if (sampledColors) {
+          const rgb = sampledColors[index];
+          rgb[0]=color>>16;rgb[1]=(color>>8)&255;rgb[2]=color&255;
+        }
+        if (domainScores && domainPhases) {
+          const amplitude = source.kind === 'microphone'
+            ? (source.history ? source.history.amplitude * source.influence : 0)
+            : historical ? emission?.amplitude ?? 0 : state.amplitude;
+          const phase = amplitude > 0 ? clamp(value/amplitude,-1,1) : 0;
+          domainScores[index] = amplitude * (.7 + .3 * Math.abs(phase));
+          domainPhases[index] = phase;
+        }
+      }
+    }if(y===sliceY){
       const column = Math.floor(x);
       this.pressureSlice[column] = sum;
       for (let index = 0; index < samples.length; index++) this.pressureLayerSlices[index].values[column] = samples[index];
-    }if(sliceOnly)continue;minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(edgePressure){edgePressure[pixel]=sum;pixels[offset+3]=255;continue;}if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
-      }else if(parameters.pressureComposition==='organic'){let signed=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);const strength=clamp(Math.max(0,signed)*(1+colorPulse));let weight=0,red=0,green=0,blue=0;for(let layerIndex=0;layerIndex<states.length;layerIndex++){const contribution=Math.max(0,samples[layerIndex]*gain),color=states[layerIndex].color;weight+=contribution;red+=color[0]*contribution;green+=color[1]*contribution;blue+=color[2]*contribution;}const color=weight>0?[red/weight,green/weight,blue/weight]:[0,0,0];if(screen){pixels[offset]=strength*color[0];pixels[offset+1]=strength*color[1];pixels[offset+2]=strength*color[2];}else{pixels[offset]=255-strength*(255-color[0]);pixels[offset+1]=255-strength*(255-color[1]);pixels[offset+2]=255-strength*(255-color[2]);}
+    }if(sliceOnly)continue;minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);
+    if (domainScores && domainPhases && pixelColors) {
+      this.domains.choose(pixel,domainScores,pixelColors,domainPhases,parameters.pressureDomainPersistence/100);
+      continue;
+    }
+    if(edgePressure){edgePressure[pixel]=sum;pixels[offset+3]=255;continue;}if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:sampledColors?frequencyTint(samples,sampledColors,normalized):colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
+      }else if(parameters.pressureComposition==='organic'){let signed=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);const strength=clamp(Math.max(0,signed)*(1+colorPulse));let weight=0,red=0,green=0,blue=0;for(let layerIndex=0;layerIndex<states.length;layerIndex++){const contribution=Math.max(0,samples[layerIndex]*gain),color=sampledColors?.[layerIndex]??states[layerIndex].color;weight+=contribution;red+=color[0]*contribution;green+=color[1]*contribution;blue+=color[2]*contribution;}const color=weight>0?[red/weight,green/weight,blue/weight]:[0,0,0];if(screen){pixels[offset]=strength*color[0];pixels[offset+1]=strength*color[1];pixels[offset+2]=strength*color[2];}else{pixels[offset]=255-strength*(255-color[0]);pixels[offset+1]=255-strength*(255-color[1]);pixels[offset+2]=255-strength*(255-color[2]);}
       } else if (useSeparatedColors) {
         let red = screenSeparatedColors ? 0 : 255;
         let green = red;
@@ -313,11 +371,21 @@ class PlaneState {
           const position = clamp((signed + 1) / 2) * .999999 * 2;
           const index = Math.floor(position);
           const fraction = position - index;
-          const left = sourceColorStops[layerIndex][index];
-          const right = sourceColorStops[layerIndex][index + 1];
-          const layerRed = Math.round(left[0] + (right[0] - left[0]) * fraction);
-          const layerGreen = Math.round(left[1] + (right[1] - left[1]) * fraction);
-          const layerBlue = Math.round(left[2] + (right[2] - left[2]) * fraction);
+          const dynamic = sampledColors?.[layerIndex];
+          let layerRed: number, layerGreen: number, layerBlue: number;
+          if (dynamic) {
+            const multiplier = index === 0 ? .15 + .85*fraction : 1 - .85*fraction;
+            const highlight = index === 0 ? 0 : 255*.85*fraction;
+            layerRed = Math.round(dynamic[0]*multiplier+highlight);
+            layerGreen = Math.round(dynamic[1]*multiplier+highlight);
+            layerBlue = Math.round(dynamic[2]*multiplier+highlight);
+          } else {
+            const left = sourceColorStops[layerIndex][index];
+            const right = sourceColorStops[layerIndex][index + 1];
+            layerRed = Math.round(left[0] + (right[0] - left[0]) * fraction);
+            layerGreen = Math.round(left[1] + (right[1] - left[1]) * fraction);
+            layerBlue = Math.round(left[2] + (right[2] - left[2]) * fraction);
+          }
           if (screenSeparatedColors) {
             red = 255 - (255 - red) * (255 - layerRed) / 255;
             green = 255 - (255 - green) * (255 - layerGreen) / 255;
@@ -333,6 +401,7 @@ class PlaneState {
         pixels[offset + 2] = blue;
       }else{const color=parameters.rgbBlend==='screen'?[0,0,0]:[255,255,255];for(let layerIndex=0;layerIndex<states.length;layerIndex++){const state=states[layerIndex];let signed=clamp(samples[layerIndex]*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);if(colorPulse)signed=clamp(signed*(1+colorPulse),-1,1);compositeSeparatedPressureColor(color,separatedPressureColor(signed,state.color,parameters.pressureLayerColor==='mono'),parameters.rgbBlend);}pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];}pixels[offset+3]=255;}
     if (sliceOnly) return this.canvas;
+    if (domainFrame) this.domains.render(pixels,parameters.pressureDomainCleanup,parameters.pressureDomainSoftening/100,parameters.pressureTone==='zero-crossing');
     if (edgePressure) renderZeroCrossing(pixels,edgePressure,size);
     this.compositeRange=states.length?[minimum,maximum]:[0,0];ctx.putImageData(this.imageData,0,0);return this.canvas;}
 
@@ -354,7 +423,7 @@ class PlaneState {
       const oscillator = usesDefaultPressureMotion(parameters) ? slot : {
         ...slot, frequency: pressureVisualFrequency(slot.frequency,parameters)/pressureClockRate,
       };
-      return {kind:'oscillator',oscillator,index,count,direction};
+      return {kind:'oscillator',oscillator,emittedHz:slot.frequency,index,count,direction};
     });
     if (parameters.microphone.enabled) sources.push({
       kind:'microphone',id:'microphone',influence:parameters.microphone.visualInfluence,
@@ -401,7 +470,7 @@ class PlaneState {
       entry.source = source;
       entry.stoppedAt = undefined;
       const {frequency, waveform, phase} = source.oscillator;
-      entry.history.record(this.elapsed, frequency, this.sourceAmplitude(source), waveform, phase * Math.PI / 180);
+      entry.history.record(this.elapsed, frequency, this.sourceAmplitude(source), waveform, phase * Math.PI / 180, source.emittedHz);
       this.emissions.set(key, entry);
     }
     const travel = Math.max(1, ...Array.from(this.emissions.values(), entry => this.propagationDelay(entry.source, parameters)));
@@ -409,7 +478,7 @@ class PlaneState {
       if (!active.has(key)) {
         const {frequency, waveform, phase} = entry.source.oscillator;
         entry.stoppedAt ??= this.elapsed;
-        entry.history.record(entry.stoppedAt, frequency, 0, waveform, phase * Math.PI / 180);
+        entry.history.record(entry.stoppedAt, frequency, 0, waveform, phase * Math.PI / 180, entry.source.emittedHz);
         if (this.elapsed - entry.stoppedAt > this.propagationDelay(entry.source, parameters)) {
           this.emissions.delete(key);
           continue;

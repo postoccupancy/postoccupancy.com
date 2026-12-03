@@ -1,6 +1,7 @@
 interface Emission {
   time: number;
   frequency: number;
+  emittedHz: number;
   amplitude: number;
   waveform: OscillatorType;
   phase: number;
@@ -10,14 +11,14 @@ interface Emission {
 export class PressureHistory {
   private emissions: Emission[] = [];
 
-  record(time: number, frequency: number, amplitude: number, waveform: OscillatorType, phaseOffset: number) {
+  record(time: number, frequency: number, amplitude: number, waveform: OscillatorType, phaseOffset: number, emittedHz = frequency) {
     const previous = this.emissions.at(-1);
     if (previous && previous.frequency === frequency && previous.amplitude === amplitude &&
-        previous.waveform === waveform && previous.phaseOffset === phaseOffset) return;
+        previous.emittedHz === emittedHz && previous.waveform === waveform && previous.phaseOffset === phaseOffset) return;
     const phase = previous
       ? previous.phase + 2 * Math.PI * previous.frequency * (time - previous.time) + phaseOffset - previous.phaseOffset
       : 2 * Math.PI * frequency * time + phaseOffset;
-    this.emissions.push({time, frequency, amplitude, waveform, phase, phaseOffset});
+    this.emissions.push({time, frequency, amplitude, waveform, phase, phaseOffset, emittedHz});
   }
 
   prune(before: number) {
