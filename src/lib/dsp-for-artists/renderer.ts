@@ -104,6 +104,7 @@ class SpectralState {
 const SOUND_SPEED_METERS_PER_SECOND=soundSpeedMetersPerSecond;
 const PLANE_SPATIAL_SCALE_METERS=referenceFieldMeters;
 const PLANE_PLAYBACK_RATE=pressureClockRate;
+const PRESSURE_RASTER_LIMIT = 360;
 const VIRTUAL_LISTENER={x:.25,y:.15};
 type PhysicalSource=({kind:'oscillator';oscillator:DspOscillator; emittedHz:number; alignmentOffset?: number}|{kind:'microphone';id:string;influence:number;history?:MicHistory})&{direction:number;index:number;count:number};
 
@@ -946,7 +947,7 @@ export class WorkshopRenderer implements DspRendererContract {
     // Render a square large enough to cover the viewport, then crop without stretching.
     const height = Math.max(1, this.height - waveformHeight);
     const side = Math.max(this.width, height);
-    const raster = Math.max(2, Math.round(Math.min(side * this.pixelRatio, 480)));
+    const raster = Math.max(2, Math.round(Math.min(side * this.pixelRatio, PRESSURE_RASTER_LIMIT)));
     this.canvas.dataset.internalRaster = `${raster}x${raster}`;
     this.plane.resize(raster, side / calibration);
     const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
@@ -1086,7 +1087,13 @@ export class WorkshopRenderer implements DspRendererContract {
   private renderHistory(size:number,waveformHeight:number){if(this.historyRaster.width!==size||this.historyRaster.height!==size){this.historyRaster.width=size;this.historyRaster.height=size;this.historyContext=this.historyRaster.getContext('2d',{alpha:false})!;this.historyContext.fillStyle='#050919';this.historyContext.fillRect(0,0,size,size);this.lastHistorySequence=-1;}const frame=this.frame;if(frame&&frame.sequence!==this.lastHistorySequence){this.lastHistorySequence=frame.sequence;this.historyContext.drawImage(this.historyRaster,1,0,size-1,size,0,0,size-1,size);const values=this.spectral.values('raw',this.parameters),column=this.historyContext.createImageData(1,size);for(let y=0;y<size;y++){const u=1-y/(size-1),frequency=this.parameters.frequencyAxis==='linear'?DSP_MIN_HZ+(DSP_MAX_HZ-DSP_MIN_HZ)*u:DSP_MIN_HZ*Math.pow(DSP_MAX_HZ/DSP_MIN_HZ,u),position=clamp(Math.log(frequency/DSP_MIN_HZ)/Math.log(DSP_MAX_HZ/DSP_MIN_HZ),0,1)*(DSP_BANDS-1),left=Math.floor(position),right=Math.min(DSP_BANDS-1,left+1),value=values[left]+(values[right]-values[left])*(position-left),color=colorAt(spectralStops,value),offset=4*y;column.data[offset]=color[0];column.data[offset+1]=color[1];column.data[offset+2]=color[2];column.data[offset+3]=255;}this.historyContext.putImageData(column,size-1,0);}this.drawContained(this.historyRaster,waveformHeight);}
 
   private waveformHeight(){return (this.presentation ? this.parameters.waveformInPresentation : this.parameters.waveformInSketch) && this.frame?.waveform.length ? Math.max(58,Math.min(86,this.height*.14)) : 0;}
-  private rasterSize(waveformHeight:number){const side=Math.min(this.width,this.height-waveformHeight),size=Math.max(2,Math.round(Math.min(side*this.pixelRatio,480)));this.canvas.dataset.internalRaster=`${size}x${size}`;return size;}
+  private rasterSize(waveformHeight: number) {
+    const side = Math.min(this.width, this.height - waveformHeight);
+    const limit = this.parameters.mode === 'pressure' ? PRESSURE_RASTER_LIMIT : 480;
+    const size = Math.max(2, Math.round(Math.min(side * this.pixelRatio, limit)));
+    this.canvas.dataset.internalRaster = `${size}x${size}`;
+    return size;
+  }
   private drawContained(source:HTMLCanvasElement,waveformHeight:number){const availableHeight=this.height-waveformHeight,side=Math.min(this.width,availableHeight),x=(this.width-side)/2,y=waveformHeight+(availableHeight-side)/2;this.context.imageSmoothingEnabled=true;this.context.imageSmoothingQuality='high';this.context.drawImage(source,x,y,side,side);this.canvas.dataset.visualBounds=[x,y,side,side].map(value=>value.toFixed(2)).join(',');return {x,y,side};}
 
 }
