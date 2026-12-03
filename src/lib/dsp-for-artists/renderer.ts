@@ -236,6 +236,7 @@ class PlaneState {
   private pulseEnvelope=0;
   private imageData:ImageData|null=null;
   private domains = new PressureDomains();
+  private pressureHistoryBuckets: {emissions: ReturnType<PressureHistory['at']>[]; colors: Uint32Array}[] = [];
   private pressureGeometryKey = '';
   private pressureTravel: {seconds: Float64Array; maximum: number}[] = [];
   private edgePressure: Float64Array | undefined;
@@ -558,22 +559,29 @@ class PlaneState {
     }
   }
 
-  private indexPressureHistory(history: PressureHistory, maximum: number, colorFor?: (hz: number) => number) {
+  private indexPressureHistory(layer: number, history: PressureHistory, maximum: number, colorFor?: (hz: number) => number) {
     const elapsed = this.elapsed;
     const bucketCount = 2048;
     const step = maximum * this.delayScale / bucketCount || 1;
-    const buckets = Array.from({length: bucketCount + 1}, (_, bucket) => {
+    // Keep the lookup storage across frames. Only the sampled emissions change.
+    const {emissions, colors} = this.pressureHistoryBuckets[layer] ??= {
+      emissions: new Array<ReturnType<PressureHistory['at']>>(bucketCount + 1),
+      colors: new Uint32Array(bucketCount + 1),
+    };
+    for (let bucket = 0; bucket <= bucketCount; bucket++) {
       const emission = history.at(elapsed - bucket * step);
-      return {emission, color: emission && colorFor ? colorFor(emission.emittedHz) : undefined};
-    });
+      emissions[bucket] = emission;
+      if (emission && colorFor) colors[bucket] = colorFor(emission.emittedHz);
+    }
     return {
       bucket(delay: number) { return Math.min(bucketCount - 1, Math.floor(delay / step)); },
-      entry(bucket: number) { return buckets[bucket]; },
+      emissions,
+      colors,
       at(bucket: number, delay: number, time: number) {
-        const emission = buckets[bucket].emission;
+        const emission = emissions[bucket];
         // Use exact lookup near an emission transition or outside the sampled range.
-        return buckets[Math.max(0, bucket - 1)].emission === emission &&
-          buckets[bucket + 1].emission === emission && delay <= bucketCount * step
+        return emissions[Math.max(0, bucket - 1)] === emission &&
+          emissions[bucket + 1] === emission && delay <= bucketCount * step
           ? emission : history.at(time);
       },
     };
@@ -628,17 +636,16 @@ class PlaneState {
         }
         return color;
       };
-      const historyIndex = this.indexPressureHistory(history, maximum, frequencyColor ? colorFor : undefined);
+      const historyIndex = this.indexPressureHistory(index, history, maximum, frequencyColor ? colorFor : undefined);
       return (pixel:number) => {
         const time = elapsed-seconds[pixel];
         const delay = Math.abs(elapsed-time)*delayScale;
         const bucket = historyIndex.bucket(delay);
-        const entry = historyIndex.entry(bucket);
         const emissionTime = elapsed - delay;
         const emission = historyIndex.at(bucket, delay, emissionTime);
         if (!emission) return write(0, 0, fallbackColor);
         const color = frequencyColor
-          ? (emission === entry.emission ? entry.color ?? fallbackColor : colorFor(emission.emittedHz))
+          ? (emission === historyIndex.emissions[bucket] ? historyIndex.colors[bucket] : colorFor(emission.emittedHz))
           : fallbackColor;
         if (!emission.amplitude) return write(0,0,color);
         const value = emission.amplitude*oscillatorPressure(emission.waveform,emission.frequency,
@@ -668,7 +675,7 @@ class PlaneState {
         ? this.emissions.get(this.emissionKey(source))?.history : undefined;
       const alignment = source.kind === 'oscillator' ? source.alignmentOffset ?? 0 : 0;
       const currentPhase = source.kind === 'oscillator' ? source.oscillator.phase * Math.PI / 180 : 0;
-      const historyIndex = history ? this.indexPressureHistory(history, combined ? maximumTravel : maximum) : undefined;
+      const historyIndex = history ? this.indexPressureHistory(index, history, combined ? maximumTravel : maximum) : undefined;
       const emissionAt = (delay: number, time: number): Emission =>
         historyIndex?.at(historyIndex.bucket(delay), delay, time);
       const sampleHistorical = (time: number, emissionTime: number, emission: Emission) => {
