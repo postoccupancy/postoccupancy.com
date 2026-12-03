@@ -1,4 +1,4 @@
-import type { DspParameters } from './course';
+import {activeMicSlots, micSettings, type DspParameters} from './course';
 
 export const DSP_BANDS = 256;
 export const DSP_MIN_HZ = 60;
@@ -36,6 +36,7 @@ export interface DspAnalysisFrame {
   microphoneWaveform?: Float32Array<ArrayBuffer>;
   /** New, contiguous microphone samples captured since the preceding frame. */
   microphoneSamples?: Float32Array<ArrayBuffer>;
+  slotMicrophoneSamples?: Record<string,Float32Array<ArrayBuffer>>;
   rms: number;
   /** Wall-clock duration of the shared analysis pass, for diagnostics only. */
   analysisDurationMs?: number;
@@ -81,7 +82,18 @@ interface CwtKernel {
 const mediaConstraints=(deviceId?:string):MediaStreamConstraints=>({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:8},...(deviceId?{deviceId:{exact:deviceId}}:{})},video:false});
 
 export function oscillatorsFromParameters(parameters: DspParameters): DspOscillatorConfig[] {
-  return parameters.oscillators.map(item=>({id:item.id,frequency:item.frequency,waveform:item.waveform,level:Math.pow(10,item.levelDb/20)*.35,cutoff:item.cutoff,q:.707,generating:item.playing,analyzing:item.playing,audible:item.playing&&!parameters.monitorMuted}));
+  return parameters.oscillators.filter(slot => slot.source !== 'mic').map(item=>({id:item.id,frequency:item.frequency,waveform:item.waveform,level:Math.pow(10,item.levelDb/20)*.35,cutoff:item.cutoff,q:.707,generating:item.playing,analyzing:item.playing,audible:item.playing&&!parameters.monitorMuted}));
+}
+
+interface MicSlotGraph {
+  filter: BiquadFilterNode;
+  gain: GainNode;
+  fft: AnalyserNode;
+  time: AnalyserNode;
+  cwt?: {analyser:AnalyserNode; smoothed:Float32Array<ArrayBuffer>};
+  capture?: AudioWorkletNode;
+  sink?: GainNode;
+  blocks: Float32Array[];
 }
 
 export class DspEngine implements DspEngineContract {
@@ -93,6 +105,123 @@ export class DspEngine implements DspEngineContract {
   private analysisBus: GainNode | null = null;
   private monitorBus: GainNode | null = null;
   private voices = new Map<string, OscillatorVoice>();
+  private slotMicStream: MediaStream | null = null;
+  private slotMicInput: MediaStreamAudioSourceNode | null = null;
+  private slotMicRequest: Promise<void> | null = null;
+  private slotMicEpoch = 0;
+  private slotMics = new Map<string,MicSlotGraph>();
+  private slotCaptureModule: Promise<void> | null = null;
+  private disposed = false;
+
+  hasSlotMicrophone() { return this.slotMicStream !== null; }
+
+  async connectSlotMicrophone() {
+    if (this.slotMicRequest) return this.slotMicRequest;
+    if (this.slotMicStream || this.disposed) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Microphone access requires HTTPS or localhost. Open the sketch on one of those addresses and try again.');
+    }
+    this.ensureGraph();
+    const context = this.context!;
+    const epoch = this.slotMicEpoch;
+    const request = (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(mediaConstraints());
+        if (this.disposed || epoch !== this.slotMicEpoch) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        this.slotMicStream = stream;
+        this.slotMicInput = context.createMediaStreamSource(stream);
+        this.syncSlotMics();
+        await this.start();
+      } catch (error) {
+        this.releaseSlotMicrophone();
+        this.setStatus('error', `Microphone unavailable: ${error instanceof Error ? error.message : 'permission denied'}`);
+        throw error;
+      }
+    })();
+    this.slotMicRequest = request;
+    try { await request; } finally { this.slotMicRequest = null; }
+  }
+
+  private releaseSlotMicrophone() {
+    for (const id of this.slotMics.keys()) this.removeSlotMic(id);
+    this.slotMicInput?.disconnect();
+    this.slotMicStream?.getTracks().forEach(track => track.stop());
+    this.slotMicInput = null;
+    this.slotMicStream = null;
+  }
+
+  private removeSlotMic(id:string) {
+    const graph = this.slotMics.get(id);
+    if (!graph) return;
+    this.slotMicInput?.disconnect(graph.filter);
+    graph.filter.disconnect();
+    graph.gain.disconnect();
+    if (graph.capture) graph.capture.port.onmessage = null;
+    graph.capture?.disconnect();
+    graph.sink?.disconnect();
+    this.slotMics.delete(id);
+  }
+
+  private syncSlotMics() {
+    const input = this.slotMicInput, context = this.context;
+    if (!input || !context || !this.analysisBus) return;
+    const slots = activeMicSlots(this.parameters);
+    const ids = new Set(slots.map(slot => slot.id));
+    for (const id of this.slotMics.keys()) if (!ids.has(id)) this.removeSlotMic(id);
+    for (const slot of slots) {
+      let graph = this.slotMics.get(slot.id);
+      const mic = micSettings(slot);
+      if (!graph) {
+        const filter = context.createBiquadFilter(), gain = context.createGain();
+        const fft = context.createAnalyser(), time = context.createAnalyser();
+        filter.type = 'lowpass';
+        filter.frequency.value = mic.cutoff;
+        gain.gain.value = Math.pow(10,mic.gainDb/20);
+        fft.smoothingTimeConstant = 0;
+        fft.minDecibels = -120;
+        fft.maxDecibels = 0;
+        time.fftSize = 8192;
+        input.connect(filter);
+        filter.connect(gain);
+        gain.connect(fft);
+        gain.connect(time);
+        gain.connect(this.analysisBus);
+        graph = {filter,gain,fft,time,blocks:[]};
+        this.slotMics.set(slot.id,graph);
+        void this.installSlotCapture(slot.id,graph,context);
+      }
+      if (graph.fft.fftSize !== this.parameters.fftSize) graph.fft.fftSize = this.parameters.fftSize;
+      graph.filter.frequency.setTargetAtTime(mic.cutoff,context.currentTime,.01);
+      graph.gain.gain.setTargetAtTime(Math.pow(10,mic.gainDb/20),context.currentTime,.01);
+    }
+  }
+
+  private async installSlotCapture(id:string, graph:MicSlotGraph, context:AudioContext) {
+    if (!context.audioWorklet || typeof AudioWorkletNode === 'undefined') return;
+    try {
+      this.slotCaptureModule ??= context.audioWorklet.addModule('/dsp-for-artists/microphone-capture-worklet.js');
+      await this.slotCaptureModule;
+      if (this.slotMics.get(id) !== graph) return;
+      const capture = new AudioWorkletNode(context,'dsp-microphone-capture',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+      const sink = context.createGain();
+      sink.gain.value = 0;
+      capture.port.onmessage = ({data}) => {
+        if (data instanceof Float32Array && data.length) {
+          graph.blocks.push(data);
+          if (graph.blocks.length > 32) graph.blocks.shift();
+        }
+      };
+      graph.gain.connect(capture);
+      capture.connect(sink);
+      sink.connect(context.destination);
+      graph.capture = capture;
+      graph.sink = sink;
+    } catch { /* Use the analyser suffix if AudioWorklet is unavailable. */ }
+  }
+
   private microphoneStream: MediaStream | null = null;
   private microphoneSource: MediaStreamAudioSourceNode | null = null;
   private microphoneSplitter: ChannelSplitterNode | null = null;
@@ -130,6 +259,7 @@ export class DspEngine implements DspEngineContract {
   }
 
   configure(parameters: DspParameters, oscillators = oscillatorsFromParameters(parameters)) {
+    const hadMicSlots = activeMicSlots(this.parameters).length > 0;
     const fftChanged = parameters.fftSize !== this.parameters.fftSize;
     const cwtChanged = parameters.cwtCycles !== this.parameters.cwtCycles;
     this.parameters = parameters;
@@ -146,6 +276,11 @@ export class DspEngine implements DspEngineContract {
     }
     if (cwtChanged) this.cwtKernels = null;
     this.syncVoices();
+    this.syncSlotMics();
+    if (!activeMicSlots(parameters).length) {
+      if (hadMicSlots) this.slotMicEpoch++;
+      this.releaseSlotMicrophone();
+    }
     this.syncInputRouting();
     if(this.status.state==='running')this.setStatus('running',this.sourceMessage());
   }
@@ -256,6 +391,8 @@ export class DspEngine implements DspEngineContract {
   getStatus() { return this.status; }
 
   async destroy() {
+    this.disposed = true;
+    this.releaseSlotMicrophone();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.microphoneStream?.getTracks().forEach(track => track.stop());
@@ -378,6 +515,23 @@ export class DspEngine implements DspEngineContract {
     const fftBandsDb = this.fftBands(fftBinsDb);
     const sourceFftBandsDb:Record<string,Float32Array<ArrayBuffer>>={};
     for(const[id,voice]of this.voices){if(voice.fftData.length!==voice.analyser.frequencyBinCount)voice.fftData=new Float32Array(voice.analyser.frequencyBinCount);voice.analyser.getFloatFrequencyData(voice.fftData);sourceFftBandsDb[id]=this.fftBands(voice.fftData,voice.analyser.fftSize);}
+    const slotMicrophoneSamples:NonNullable<DspAnalysisFrame['slotMicrophoneSamples']> = Object.create(null);
+    for (const [id, graph] of this.slotMics) {
+      const bins = new Float32Array(graph.fft.frequencyBinCount);
+      graph.fft.getFloatFrequencyData(bins);
+      sourceFftBandsDb[id] = this.fftBands(bins,graph.fft.fftSize);
+      if (graph.blocks.length) {
+        const samples = new Float32Array(graph.blocks.reduce((sum,block) => sum+block.length,0));
+        let offset = 0;
+        for (const block of graph.blocks) { samples.set(block,offset); offset += block.length; }
+        graph.blocks.length = 0;
+        slotMicrophoneSamples[id] = samples;
+      } else if (!graph.capture) {
+        const samples = new Float32Array(graph.time.fftSize);
+        graph.time.getFloatTimeDomainData(samples);
+        slotMicrophoneSamples[id] = samples.slice(-Math.round(this.context.sampleRate*DSP_ANALYSIS_INTERVAL_MS/1000));
+      }
+    }
     const microphoneFftAnalyser = this.microphoneFftAnalyser;
     if (this.microphoneEnabledRuntime && microphoneFftAnalyser) {
       if (this.microphoneFftData.length !== microphoneFftAnalyser.frequencyBinCount) {
@@ -400,6 +554,10 @@ export class DspEngine implements DspEngineContract {
           this.microphoneCwtAnalyser ??= this.createCwtSourceAnalyser(this.microphoneGain);
           sourceCwtBandsDb.microphone = this.readCwtBands(this.microphoneCwtAnalyser, this.microphoneCwtSmoothed, alpha);
         }
+        for (const [id, graph] of this.slotMics) {
+          graph.cwt ??= {analyser:this.createCwtSourceAnalyser(graph.gain),smoothed:new Float32Array(DSP_BANDS).fill(-120)};
+          sourceCwtBandsDb[id] = this.readCwtBands(graph.cwt.analyser,graph.cwt.smoothed,alpha);
+        }
         if (oscillatorCwt) {
           for (const [id, voice] of this.voices) {
             voice.cwt ??= {
@@ -417,7 +575,10 @@ export class DspEngine implements DspEngineContract {
       this.cwtSmoothed.fill(-120);
       this.previousAnalysisAt = 0;
     }
-    if (!separateCwt && !modeledCwt) this.microphoneCwtSmoothed.fill(-120);
+    if (!separateCwt && !modeledCwt) {
+      this.microphoneCwtSmoothed.fill(-120);
+      for (const graph of this.slotMics.values()) graph.cwt?.smoothed.fill(-120);
+    }
     if (!oscillatorCwt) for (const voice of this.voices.values()) voice.cwt?.smoothed.fill(-120);
     let energy = 0;
     for (const sample of waveform) energy += sample * sample;
@@ -434,6 +595,7 @@ export class DspEngine implements DspEngineContract {
       waveform,
       microphoneWaveform,
       microphoneSamples,
+      slotMicrophoneSamples,
       rms: Math.sqrt(energy / Math.max(1, waveform.length)),
     };
     frame.analysisDurationMs = performance.now() - analysisStarted;
@@ -512,6 +674,7 @@ export class DspEngine implements DspEngineContract {
     for (const voice of this.voices.values()) voice.cwt?.smoothed.fill(-120);
     this.cwtSmoothed.fill(-120);
     this.microphoneCwtSmoothed.fill(-120);
+    for (const graph of this.slotMics.values()) graph.cwt?.smoothed.fill(-120);
     this.cwtKernels = Array.from({ length: DSP_BANDS }, (_, index) => {
       const frequency = dspBandFrequency(index);
       const sigma = this.parameters.cwtCycles / (2 * Math.PI * frequency);
@@ -537,6 +700,6 @@ export class DspEngine implements DspEngineContract {
     for (const listener of this.statusListeners) listener(this.status);
   }
 
-  private sourceStatus():DspEngineStatus['source']{const oscillators=this.oscillatorConfigs.some(config=>config.generating&&config.analyzing),microphone=this.microphoneEnabledRuntime&&this.parameters.microphone.analyzing;if(oscillators&&microphone)return'mixed';return microphone?'microphone':'oscillator';}
+  private sourceStatus():DspEngineStatus['source']{const oscillators=this.oscillatorConfigs.some(config=>config.generating&&config.analyzing),microphone=this.slotMics.size>0||(this.microphoneEnabledRuntime&&this.parameters.microphone.analyzing);if(oscillators&&microphone)return'mixed';return microphone?'microphone':'oscillator';}
   private sourceMessage(){const source=this.sourceStatus();return source==='mixed'?'Oscillators and microphone analyzing':source==='microphone'?'Microphone analyzing':'Oscillators analyzing';}
 }
