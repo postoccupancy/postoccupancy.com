@@ -189,6 +189,24 @@ class MicHistory {
   }
 }
 
+export function renderZeroCrossing(pixels: Uint8ClampedArray, pressure: Float64Array, size: number) {
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const index = y * size + x;
+      const left = pressure[y * size + Math.max(0,x-1)];
+      const right = pressure[y * size + Math.min(size-1,x+1)];
+      const top = pressure[Math.max(0,y-1) * size + x];
+      const bottom = pressure[Math.min(size-1,y+1) * size + x];
+      // Match Wave Interference's local gradient and smoothstep transition.
+      const gradient = (Math.abs(right-left) + Math.abs(bottom-top)) * .35;
+      const unit = gradient === 0 ? Number(pressure[index] >= 0) : clamp(.5 + pressure[index]/gradient);
+      const tone = Math.round(255 * unit * unit * (3-2*unit));
+      const offset = index * 4;
+      pixels[offset] = pixels[offset+1] = pixels[offset+2] = tone;
+    }
+  }
+}
+
 class PlaneState {
   private fieldMeters = referenceFieldMeters;
   pressureSlice = new Float64Array(0);
@@ -201,6 +219,7 @@ class PlaneState {
   private previous=0;
   private pulseEnvelope=0;
   private imageData:ImageData|null=null;
+  private edgePressure: Float64Array | undefined;
   private canvas=document.createElement('canvas');
   private context:CanvasRenderingContext2D;
   private mixedPressure = new Float64Array(0);
@@ -248,6 +267,10 @@ class PlaneState {
       reference.alignmentOffset = (cycles - Math.floor(cycles)) / frequency;
     }
     if(!this.imageData)this.imageData=ctx.createImageData(size,size);const pixels=this.imageData.data,screen=parameters.rgbBlend==='screen'&&(parameters.pressureLayerColor==='mono'||parameters.palette!=='mono'),pulse=this.pulseEnvelope*parameters.rmsPulseDepth,colorPulse=parameters.rmsLuminosity?this.pulseEnvelope*parameters.colorPulseDepth:0,gain=Math.pow(10,parameters.exposure/40),states=sources.map((source,index)=>({source,color:parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette),geometry:this.geometry(source,parameters),amplitude:this.sourceAmplitude(source)})),samples=new Float32Array(states.length);let minimum=Infinity,maximum=-Infinity;
+    const zeroCrossing = !sliceOnly && parameters.pressureComposition === 'combined' &&
+      parameters.pressureLayerColor === 'mono' && parameters.pressureTone === 'zero-crossing';
+    if (zeroCrossing && this.edgePressure?.length !== size * size) this.edgePressure = new Float64Array(size * size);
+    const edgePressure = zeroCrossing ? this.edgePressure : undefined;
     const historical = parameters.pressurePropagation === 'historical';
     const combined = parameters.layerSource === 'combined' && sources.length > 1;
     const sampleMixedPressure = !sliceOnly && !historical && combined && usesDefaultPressureMotion(parameters)
@@ -276,7 +299,7 @@ class PlaneState {
       const column = Math.floor(x);
       this.pressureSlice[column] = sum;
       for (let index = 0; index < samples.length; index++) this.pressureLayerSlices[index].values[column] = samples[index];
-    }if(sliceOnly)continue;minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
+    }if(sliceOnly)continue;minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);if(edgePressure){edgePressure[pixel]=sum;pixels[offset+3]=255;continue;}if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
       }else if(parameters.pressureComposition==='organic'){let signed=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);const strength=clamp(Math.max(0,signed)*(1+colorPulse));let weight=0,red=0,green=0,blue=0;for(let layerIndex=0;layerIndex<states.length;layerIndex++){const contribution=Math.max(0,samples[layerIndex]*gain),color=states[layerIndex].color;weight+=contribution;red+=color[0]*contribution;green+=color[1]*contribution;blue+=color[2]*contribution;}const color=weight>0?[red/weight,green/weight,blue/weight]:[0,0,0];if(screen){pixels[offset]=strength*color[0];pixels[offset+1]=strength*color[1];pixels[offset+2]=strength*color[2];}else{pixels[offset]=255-strength*(255-color[0]);pixels[offset+1]=255-strength*(255-color[1]);pixels[offset+2]=255-strength*(255-color[2]);}
       } else if (useSeparatedColors) {
         let red = screenSeparatedColors ? 0 : 255;
@@ -310,6 +333,7 @@ class PlaneState {
         pixels[offset + 2] = blue;
       }else{const color=parameters.rgbBlend==='screen'?[0,0,0]:[255,255,255];for(let layerIndex=0;layerIndex<states.length;layerIndex++){const state=states[layerIndex];let signed=clamp(samples[layerIndex]*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);if(colorPulse)signed=clamp(signed*(1+colorPulse),-1,1);compositeSeparatedPressureColor(color,separatedPressureColor(signed,state.color,parameters.pressureLayerColor==='mono'),parameters.rgbBlend);}pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];}pixels[offset+3]=255;}
     if (sliceOnly) return this.canvas;
+    if (edgePressure) renderZeroCrossing(pixels,edgePressure,size);
     this.compositeRange=states.length?[minimum,maximum]:[0,0];ctx.putImageData(this.imageData,0,0);return this.canvas;}
 
   diagnostics(){
