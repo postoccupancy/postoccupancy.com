@@ -75,3 +75,7 @@ Core principles: one persistent workshop audio engine and canvas host across les
 
 - Electric Sea uses the same saved slots as Manual Oscillators. Oscillator count sets the shared slot capacity. Each Electric Sea slot shows its composite stream/voice ID and the mapped frequency and confidence-derived level. Cutoff and direction remain local slot controls.
 - A Mic slot suppresses its Electric Sea voice and reserves its assignment while that voice remains available. Other assigned voices stay in their slots, and vacant Mic slots are excluded from voice allocation. Wave Interference continues to use its own capacity control.
+
+## Pressure field sampling
+
+- All Pressure compositions share cached pixel travel times and per-frame emission history lookups. Combined Output evaluates the mix at each layer’s travel time and retains the existing Current-mode mixed buffer where applicable. Composition-specific shading and Color Domains ownership run after sampling. Waveform-only rendering samples the cross section directly.
