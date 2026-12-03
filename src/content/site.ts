@@ -12,7 +12,7 @@ export interface NavigationGroup {
 }
 
 // Change this path to choose which page opens when someone visits /.
-export const homepage = '/lab/dsp-for-artists';
+export const homepage = '/nodes/indoor-sky';
 
 export const groups: NavigationGroup[] = [
   {
