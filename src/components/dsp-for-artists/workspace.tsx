@@ -44,7 +44,7 @@ function OscillatorControls({oscillator,index,time,defaultExpanded}:{oscillator:
       <Knob label="Direction" value={mic.direction} min={0} max={360} unit="°" onChange={direction=>setMic({direction})}/>
     </Box>:electric?<Box sx={{mt:1}}>
       <Typography color="text.secondary">{oscillator.sourceVoiceKey??'Waiting for a voice'}</Typography>
-      <Box sx={{display:'grid',gridTemplateColumns:'repeat(2,minmax(70px,1fr))',gap:1,mt:1}}>
+      <Box sx={{display:'grid',gridTemplateColumns:'repeat(3,minmax(70px,1fr))',gap:1,mt:1}}>
         {oscillator.sourceVoiceKey&&<>
           <Knob label="Frequency" value={oscillator.frequency} min={8} max={12600} step={.01} unit="Hz" log/>
           <Knob label="Confidence" value={(oscillator.sourceConfidence??0)*100} min={0} max={100} step={.1} unit="%"/>
