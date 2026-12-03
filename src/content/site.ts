@@ -16,15 +16,6 @@ export const homepage = '/nodes/indoor-sky';
 
 export const groups: NavigationGroup[] = [
   {
-    title: 'Lab', id: 'lab', items: [
-      { title: 'DSP for Artists', href: '/lab/dsp-for-artists', description: 'Sequential, interactive material exploring digital signal processing for artists.', children: [
-        { title: 'Harmonics', href: '/lab/dsp-for-artists/audio-processing', description: 'Lesson 1: audio analysis and time-frequency views.' },
-        { title: 'Interference', href: '/lab/dsp-for-artists/interference-patterns', description: 'Lesson 2: traveling waves and interference.' },
-        { title: 'Sandbox', href: '/lab/dsp-for-artists/make-some-art', description: 'Lesson 3: a complete audiovisual instrument.' },
-      ] },
-    ],
-  },
-  {
     title: 'Sensors', id: 'sensors', items: [
       { title: 'Indoor Sky', href: '/nodes/indoor-sky', description: 'Live environmental signals from the Electric Sky and Indoor Sky sensor nodes.' },
     ],
@@ -41,6 +32,15 @@ export const groups: NavigationGroup[] = [
       { title: 'Wave Interference', href: '/instruments/wave-interference', description: 'Microphone-driven spectral and plane-wave interference for exhibition display.' },
       { title: 'Signal Voices', href: '/instruments/resident-frequency', description: 'Live tracked environmental voices with browser audio and MIDI output.' },
       { title: 'Moire Patterns', href: '/instruments/processing-sketches', description: 'An interactive collection of signal-driven moire patterns.' },
+    ],
+  },
+  {
+    title: 'Lab', id: 'lab', items: [
+      { title: 'DSP for Artists', href: '/lab/dsp-for-artists', description: 'Sequential, interactive material exploring digital signal processing for artists.', children: [
+        { title: 'Harmonics', href: '/lab/dsp-for-artists/audio-processing', description: 'Lesson 1: audio analysis and time-frequency views.' },
+        { title: 'Interference', href: '/lab/dsp-for-artists/interference-patterns', description: 'Lesson 2: traveling waves and interference.' },
+        { title: 'Sandbox', href: '/lab/dsp-for-artists/make-some-art', description: 'Lesson 3: a complete audiovisual instrument.' },
+      ] },
     ],
   },
 ];
