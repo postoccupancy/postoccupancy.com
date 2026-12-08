@@ -1,3 +1,4 @@
+import { encodeSketchPayload, decodeSketchPayload } from '@/lib/sketches/codec';
 import { pressureFieldWidthRange, pressureMotionPresets, waveformIntervalRange, type PressureMotion } from './pressure-motion';
 export const lessonSlugs = ['audio-processing', 'interference-patterns', 'make-some-art'] as const;
 export type LessonSlug = (typeof lessonSlugs)[number];
@@ -85,5 +86,5 @@ export function migrateLegacyMicrophone(parameters:DspParameters):DspParameters 
     oscillators:[...parameters.oscillators.slice(0,MAX_OSCILLATOR_SLOTS-1),slot]};
 }
 const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
-export function encodeSketch(parameters:DspParameters){const changed=Object.fromEntries((Object.keys(baseParameters) as (keyof DspParameters)[]).filter(key=>!equal(parameters[key],baseParameters[key])).map(key=>[key,parameters[key]]));changed.schema=2;if(parameters.mode==='pressure')changed.layerSource=parameters.layerSource;return btoa(encodeURIComponent(JSON.stringify(changed))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');}
-export function decodeSketch(value:string|null):Partial<DspParameters>{if(!value||value.length>12000)return{};try{const candidate=JSON.parse(decodeURIComponent(atob(value.replaceAll('-','+').replaceAll('_','/')))) as Record<string,unknown>,output=validateParameters(candidate);if((candidate.mode==='pressure'||candidate.mode==='crest')&&candidate.schema!==2){output.pressureComposition=candidate.layerSource==='separate'?(output.pressureComposition??'separated'):'combined';output.layerSource='separate';}return output;}catch{return{}}}
+export function encodeSketch(parameters:DspParameters){const changed=Object.fromEntries((Object.keys(baseParameters) as (keyof DspParameters)[]).filter(key=>!equal(parameters[key],baseParameters[key])).map(key=>[key,parameters[key]]));changed.schema=2;if(parameters.mode==='pressure')changed.layerSource=parameters.layerSource;return encodeSketchPayload(changed);}
+export function decodeSketch(value:string|null):Partial<DspParameters>{if(!value||value.length>12000)return{};try{const candidate=decodeSketchPayload(value,12000) as Record<string,unknown>,output=validateParameters(candidate);if((candidate.mode==='pressure'||candidate.mode==='crest')&&candidate.schema!==2){output.pressureComposition=candidate.layerSource==='separate'?(output.pressureComposition??'separated'):'combined';output.layerSource='separate';}return output;}catch{return{}}}
