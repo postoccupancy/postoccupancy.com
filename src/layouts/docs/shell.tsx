@@ -12,6 +12,7 @@ import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import MenuOpen from '@mui/icons-material/MenuOpen';
 import Menu from '@mui/icons-material/Menu';
+import AccountCircleOutlined from '@mui/icons-material/AccountCircleOutlined';
 import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import { GlobalSettings } from '@/components/settings/global-settings';
 import { DocsNavigation } from './navigation';
@@ -58,6 +59,9 @@ export function DocsShell({ children }: { children: ReactNode }) {
         </Box>
         <Box sx={{ flex: 1 }}><DocsNavigation onNavigate={() => setMobileOpen(false)} /></Box>
         <Box sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider', p: 1.5 }}>
+          <Box component={NextLink} href="/account" onClick={() => setMobileOpen(false)} sx={{ display: 'flex', alignItems: 'center', gap: 1.25, borderRadius: 1, color: 'text.secondary', px: 1.5, py: 1, fontSize: 13, textDecoration: 'none', '&:hover': { bgcolor: 'action.hover', color: 'text.primary' } }}>
+            <AccountCircleOutlined sx={{ fontSize: 18 }} /> Account
+          </Box>
           <Box component="button" type="button" onClick={() => { setMobileOpen(false); setSettingsOpen(true); }} sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 1.25, border: 0, borderRadius: 1, bgcolor: 'transparent', color: 'text.secondary', px: 1.5, py: 1, font: 'inherit', fontSize: 13, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover', color: 'text.primary' } }}>
             <SettingsOutlined sx={{ fontSize: 18 }} /> Settings
           </Box>
