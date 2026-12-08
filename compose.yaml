@@ -1,0 +1,30 @@
+# Local development only. Next.js runs natively on port 3001.
+name: postoccupancy
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postoccupancy
+      POSTGRES_PASSWORD: local_dev_only
+      POSTGRES_DB: postoccupancy
+    ports:
+      - "127.0.0.1:${POSTOCCUPANCY_DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postoccupancy -d postoccupancy"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - "127.0.0.1:${POSTOCCUPANCY_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${POSTOCCUPANCY_MAIL_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+volumes:
+  postgres_data:
