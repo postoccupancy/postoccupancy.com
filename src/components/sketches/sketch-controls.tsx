@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { authClient } from '@/lib/auth/client';
+import { useRouter } from 'next/navigation';
 import NextLink from 'next/link';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
 import MoreVert from '@mui/icons-material/MoreVert';
@@ -21,7 +22,8 @@ export function openSavedSketch(row: SavedSketch) {
   sessionStorage.setItem('postoccupancy:open-sketch', JSON.stringify({ ...row, document }));
   location.assign(sketchPath(document));
 }
-export function SketchControls({ capture, copyLink, presentation, label = 'Sketch actions', disabled = false, opened = null }: { capture: () => SketchDocument; copyLink: () => Promise<void>; presentation?: { label: string; run: () => void }; label?: string; disabled?: boolean; opened?: SavedSketch | null }) {
+export function SketchControls({ capture, copyLink, presentation, label = 'Sketch actions', disabled = false, opened = null, applySketch }: { capture: () => SketchDocument; copyLink: () => Promise<void>; presentation?: { label: string; run: () => void }; label?: string; disabled?: boolean; opened?: SavedSketch | null; applySketch?: (row: SavedSketch) => boolean }) {
+  const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
   const canSave = !isPending && session?.user.emailVerified === true;
   const [saved, setSaved] = useState<SavedSketch | null>(null);
@@ -69,7 +71,7 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
         {mode === 'save' ? <><TextField autoFocus label="Name" value={name} onChange={e => setName(e.target.value)} slotProps={{ htmlInput: { maxLength: 120 } }} /><TextField label="Description" multiline rows={3} value={description} onChange={e => setDescription(e.target.value)} slotProps={{ htmlInput: { maxLength: 2000 } }} /><Typography variant="caption">Saves a new private copy of the current configuration.</Typography></> : <>
           {busy && <Typography>Loading sketches…</Typography>}
           {!busy && !error && !rows.length && <Typography>No saved sketches yet.</Typography>}
-          {rows.map(row => <Button key={row.id} variant="outlined" onClick={() => { try { openSavedSketch(row); } catch { setError('Unable to open sketch.'); } }}>{row.name}</Button>)}
+          {rows.map(row => <Button key={row.id} variant="outlined" onClick={() => { try { const document = parseSketchDocument(row.document); const next = { ...row, document }; if (dirty && !window.confirm('Discard unsaved changes?')) return; if (applySketch?.(next)) { setSaved(next); setMode(null); } else { sessionStorage.setItem('postoccupancy:open-sketch', JSON.stringify(next)); if (document.instrument === 'dsp-for-artists' && current?.instrument === 'dsp-for-artists') location.assign(sketchPath(document)); else router.push(sketchPath(document)); setMode(null); } } catch { setError('Unable to open sketch.'); } }}>{row.name}</Button>)}
         </>}
       </Stack></DialogContent>
       <DialogActions><Button disabled={busy} onClick={() => setMode(null)}>Close</Button>{mode === 'save' && <Button variant="contained" disabled={busy || !canSave || !name.trim() || !snapshot} onClick={() => void save()}>Save</Button>}</DialogActions>
