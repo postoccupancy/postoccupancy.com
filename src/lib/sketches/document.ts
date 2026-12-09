@@ -1,9 +1,18 @@
 import { baseParameters, validateParameters, migrateLegacyMicrophone, lessonSlugs, type DspParameters, type LessonSlug } from '../dsp-for-artists/course';
 import { validateWaveState, waveDefaults, type WaveState } from '../wave-interference/state';
 
+import { defaultElectricSeaSettings, type ElectricSeaSettings } from '../dsp-for-artists/electric-sea-source';
+export type DspSketchInput = { inputMode: 'manual' | 'electric-sea'; electricSettings: ElectricSeaSettings };
+function parseInput(value: unknown, count: number): DspSketchInput {
+  const input = value === undefined ? {} : record(value);
+  const settings = input.electricSettings === undefined ? {} : record(input.electricSettings);
+  const bounded = (v: unknown, fallback: number) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(127, v)) : fallback;
+  return { inputMode: input.inputMode === 'electric-sea' ? 'electric-sea' : 'manual', electricSettings: { streamId: typeof settings.streamId === 'string' && settings.streamId.length <= 256 && settings.streamId ? settings.streamId : 'all', baseMidiNote: bounded(settings.baseMidiNote, defaultElectricSeaSettings.baseMidiNote), pitchSpanSemitones: bounded(settings.pitchSpanSemitones, defaultElectricSeaSettings.pitchSpanSemitones), pitchMode: settings.pitchMode === 'quantized' ? 'quantized' : 'continuous', maximumVoices: count } };
+}
+
 export const SKETCH_SCHEMA_VERSION = 1;
 export type SketchDocument =
-  | { schemaVersion: 1; instrument: 'dsp-for-artists'; lesson: LessonSlug; parameters: DspParameters }
+  | { schemaVersion: 1; instrument: 'dsp-for-artists'; lesson: LessonSlug; parameters: DspParameters; input?: DspSketchInput }
   | { schemaVersion: 1; instrument: 'wave-interference'; parameters: WaveState };
 
 function record(value: unknown): Record<string, unknown> {
@@ -17,7 +26,7 @@ function requireFields(value: Record<string, unknown>, defaults: object) {
   }
 }
 
-export function createDspSketch(parameters: DspParameters, lesson: LessonSlug): Extract<SketchDocument, { instrument: 'dsp-for-artists' }> {
+export function createDspSketch(parameters: DspParameters, lesson: LessonSlug, input?: DspSketchInput): Extract<SketchDocument, { instrument: 'dsp-for-artists' }> {
   if (!lessonSlugs.includes(lesson)) throw new Error('Invalid sketch lesson');
   const validated = validateParameters(parameters);
   const snapshot = migrateLegacyMicrophone({ ...structuredClone(baseParameters), ...validated });
@@ -29,7 +38,7 @@ export function createDspSketch(parameters: DspParameters, lesson: LessonSlug): 
     delete portable.sourceAmplitude;
     return portable;
   });
-  return { schemaVersion: 1, instrument: 'dsp-for-artists', lesson, parameters: snapshot };
+  return { schemaVersion: 1, instrument: 'dsp-for-artists', lesson, parameters: snapshot, input: parseInput(input, snapshot.oscillators.length) };
 }
 
 export function createWaveSketch(parameters: WaveState): Extract<SketchDocument, { instrument: 'wave-interference' }> {
@@ -46,7 +55,7 @@ export function parseSketchDocument(input: unknown): SketchDocument {
     const validated = validateParameters(parameters);
     requireFields(record(validated), baseParameters);
     if (!Array.isArray(parameters.oscillators) || !parameters.microphone || typeof parameters.microphone !== 'object') throw new Error('Invalid DSP sources');
-    return createDspSketch(validated as DspParameters, document.lesson as LessonSlug);
+    return createDspSketch(validated as DspParameters, document.lesson as LessonSlug, parseInput(document.input, (validated.oscillators ?? []).length));
   }
   if (document.instrument === 'wave-interference') {
     requireFields(parameters, waveDefaults);

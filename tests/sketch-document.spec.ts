@@ -29,3 +29,12 @@ test('sketch documents reject unknown versions, instruments and incomplete snaps
   expect(() => parseSketchDocument(null)).toThrow();
   expect(() => parseSketchDocument({ ...createDspSketch(baseParameters, 'make-some-art'), lesson: 'unknown' })).toThrow();
 });
+
+
+test('DSP sketch preserves Electric Sea input configuration', () => {
+  const document = createDspSketch(baseParameters, 'interference-patterns', { inputMode: 'electric-sea', electricSettings: { streamId: 'test-stream', baseMidiNote: 60, pitchSpanSemitones: 24, pitchMode: 'quantized', maximumVoices: 3 } });
+  const restored = parseSketchDocument(JSON.parse(JSON.stringify(document)));
+  expect(restored).toEqual(document);
+  expect(document.input?.inputMode).toBe('electric-sea');
+  expect(document.input?.electricSettings.streamId).toBe('test-stream');
+});
