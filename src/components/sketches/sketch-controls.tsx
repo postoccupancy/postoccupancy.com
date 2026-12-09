@@ -6,6 +6,7 @@ import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconB
 import MoreVert from '@mui/icons-material/MoreVert';
 import { parseSketchDocument, sketchPath, type SketchDocument } from '@/lib/sketches/document';
 
+import { sketchFingerprint } from '@/lib/sketches/equality';
 import type { SavedSketch } from '@/lib/sketches/open';
 export type { SavedSketch } from '@/lib/sketches/open';
 export async function sketchRequest(path: string, method = 'GET', data?: unknown) {
@@ -26,7 +27,7 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
   const [saved, setSaved] = useState<SavedSketch | null>(null);
   const active = saved ?? opened;
   const current = disabled ? null : capture();
-  const dirty = Boolean(active && current && JSON.stringify(current) !== JSON.stringify(active.document));
+  const dirty = Boolean(active && current && sketchFingerprint(current) !== sketchFingerprint(parseSketchDocument(active.document)));
   useEffect(() => { if (!dirty) return; const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; }; window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn); }, [dirty]);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [mode, setMode] = useState<'save' | 'open' | null>(null);
