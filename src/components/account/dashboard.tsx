@@ -1,4 +1,5 @@
 'use client';
+import NextLink from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Alert, Box, Button, Card, Stack, Typography } from '@mui/material';
@@ -33,7 +34,7 @@ export function AccountDashboard({ name, email }: { name: string; email: string 
           <Button variant="outlined" disabled={busy} onClick={signOut} sx={{ alignSelf: 'flex-start' }}>Sign out</Button>
         </Stack>
       </Card>
-      <Typography color="text.secondary">Learning progress, saved sketches and environments will be added in future updates.</Typography>
+      <Button component={NextLink} href="/account/sketches" variant="outlined">My Sketches</Button><Typography color="text.secondary">Learning progress and environments will be added in future updates.</Typography>
     </Stack>
   </Box>;
 }

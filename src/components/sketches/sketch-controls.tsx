@@ -1,0 +1,65 @@
+'use client';
+import { useState } from 'react';
+import NextLink from 'next/link';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import MoreVert from '@mui/icons-material/MoreVert';
+import { parseSketchDocument, sketchPath, type SketchDocument } from '@/lib/sketches/document';
+
+export type SavedSketch = { id: string; name: string; description: string; document: SketchDocument; updatedAt: string };
+export async function sketchRequest(path: string, method = 'GET', data?: unknown) {
+  const result = await fetch('/api/sketches' + path, { method, cache: 'no-store', ...(data === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }) });
+  if (result.status === 401) throw new Error('Sign in to access your saved sketches.');
+  if (!result.ok) throw new Error('Sketch request failed. Please try again.');
+  return result.status === 204 ? null : result.json();
+}
+export function openSavedSketch(row: SavedSketch) {
+  // Transfer the full snapshot, not a compact legacy URL diff.
+  const document = parseSketchDocument(row.document);
+  sessionStorage.setItem('postoccupancy:open-sketch', JSON.stringify(document));
+  location.assign(sketchPath(document));
+}
+export function SketchControls({ capture, copyLink, presentation, label = 'Sketch actions', disabled = false }: { capture: () => SketchDocument; copyLink: () => Promise<void>; presentation?: { label: string; run: () => void }; label?: string; disabled?: boolean }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [mode, setMode] = useState<'save' | 'open' | null>(null);
+  const [snapshot, setSnapshot] = useState<SketchDocument | null>(null);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [rows, setRows] = useState<SavedSketch[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  async function begin(next: 'save' | 'open') {
+    setAnchor(null); setError(''); setNotice(''); setMode(next);
+    if (next === 'save') { setSnapshot(capture()); setName(''); setDescription(''); return; }
+    setRows([]); setBusy(true);
+    try { setRows(await sketchRequest('')); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  async function save() {
+    setBusy(true); setError('');
+    try { await sketchRequest('', 'POST', { name, description, document: snapshot }); setMode(null); setNotice('Sketch saved.'); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  return <>
+    <IconButton aria-label={label} disabled={disabled} onClick={e => setAnchor(e.currentTarget)}><MoreVert /></IconButton>
+    <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+      <MenuItem onClick={() => { setAnchor(null); setError(''); void copyLink().then(() => setNotice('Sketch link copied.')).catch(() => setNotice('Could not copy sketch link.')); }}>Copy Sketch Link</MenuItem>
+      <MenuItem onClick={() => void begin('save')}>Save Sketch</MenuItem>
+      <MenuItem onClick={() => void begin('open')}>Open Sketch</MenuItem>
+      <MenuItem component={NextLink} href="/account/sketches">My Sketches</MenuItem>
+      {presentation && <MenuItem onClick={() => { setAnchor(null); presentation.run(); }}>{presentation.label}</MenuItem>}
+    </Menu>
+    <Dialog open={mode !== null} onClose={() => !busy && setMode(null)} fullWidth maxWidth="sm">
+      <DialogTitle>{mode === 'save' ? 'Save sketch' : 'Open sketch'}</DialogTitle>
+      <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+        {error && <Alert severity="error">{error} {error.startsWith('Sign in') && <Button component={NextLink} href="/account/sign-in">Sign in</Button>}</Alert>}
+        {mode === 'save' ? <><TextField autoFocus label="Name" value={name} onChange={e => setName(e.target.value)} slotProps={{ htmlInput: { maxLength: 120 } }} /><TextField label="Description" multiline rows={3} value={description} onChange={e => setDescription(e.target.value)} slotProps={{ htmlInput: { maxLength: 2000 } }} /><Typography variant="caption">Saves a new private copy of the current configuration.</Typography></> : <>
+          {busy && <Typography>Loading sketches…</Typography>}
+          {!busy && !error && !rows.length && <Typography>No saved sketches yet.</Typography>}
+          {rows.map(row => <Button key={row.id} variant="outlined" onClick={() => { try { openSavedSketch(row); } catch { setError('Unable to open sketch.'); } }}>{row.name}</Button>)}
+        </>}
+      </Stack></DialogContent>
+      <DialogActions><Button disabled={busy} onClick={() => setMode(null)}>Close</Button>{mode === 'save' && <Button variant="contained" disabled={busy || !name.trim()} onClick={() => void save()}>Save</Button>}</DialogActions>
+    </Dialog>
+    <Dialog open={Boolean(notice)} onClose={() => setNotice('')}><DialogContent>{notice}</DialogContent><DialogActions><Button onClick={() => setNotice('')}>OK</Button></DialogActions></Dialog>
+  </>;
+}
