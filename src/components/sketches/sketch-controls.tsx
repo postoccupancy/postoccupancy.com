@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { authClient } from '@/lib/auth/client';
 import NextLink from 'next/link';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
 import MoreVert from '@mui/icons-material/MoreVert';
@@ -20,6 +21,8 @@ export function openSavedSketch(row: SavedSketch) {
   location.assign(sketchPath(document));
 }
 export function SketchControls({ capture, copyLink, presentation, label = 'Sketch actions', disabled = false, opened = null }: { capture: () => SketchDocument; copyLink: () => Promise<void>; presentation?: { label: string; run: () => void }; label?: string; disabled?: boolean; opened?: SavedSketch | null }) {
+  const { data: session, isPending } = authClient.useSession();
+  const canSave = !isPending && session?.user.emailVerified === true;
   const [saved, setSaved] = useState<SavedSketch | null>(null);
   const active = saved ?? opened;
   const current = disabled ? null : capture();
@@ -35,13 +38,14 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   async function begin(next: 'save' | 'open' | 'copy') {
-    setAnchor(null); setError(''); setNotice(''); if (next === 'save' && active) { setBusy(true); try { const row = await sketchRequest('/' + active.id, 'PATCH', { document: capture() }); setSaved(row); setNotice('Sketch saved.'); } catch (e) { setNotice((e as Error).message); } finally { setBusy(false); } return; }
+    setAnchor(null); if (!canSave) return; setError(''); setNotice(''); if (next === 'save' && active) { setBusy(true); try { const row = await sketchRequest('/' + active.id, 'PATCH', { document: capture() }); setSaved(row); setNotice('Sketch saved.'); } catch (e) { setNotice((e as Error).message); } finally { setBusy(false); } return; }
     setMode(next === 'copy' ? 'save' : next);
     if (next !== 'open') { try { setSnapshot(capture()); setName(next === 'copy' && active ? active.name + ' copy' : ''); setDescription(active?.description ?? ''); } catch { setSnapshot(null); setError('Unable to capture sketch.'); } return; }
     setRows([]); setBusy(true);
     try { setRows(await sketchRequest('')); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   async function save() {
+    if (!canSave) return;
     setBusy(true); setError('');
     try { const row = await sketchRequest('', 'POST', { name, description, document: snapshot }); setSaved(row); setMode(null); setNotice('Sketch saved.'); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
@@ -51,10 +55,10 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
     <IconButton aria-label={label} disabled={disabled || busy} onClick={e => setAnchor(e.currentTarget)}><MoreVert /></IconButton>
     <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
       <MenuItem onClick={() => { setAnchor(null); setError(''); void copyLink().then(() => setNotice('Sketch link copied.')).catch(() => setNotice('Could not copy sketch link.')); }}>Copy Sketch Link</MenuItem>
-      <MenuItem onClick={() => void begin('save')}>Save Sketch</MenuItem>
-      <MenuItem onClick={() => void begin('copy')}>Save As</MenuItem>
-      <MenuItem onClick={() => void begin('open')}>Open Sketch</MenuItem>
-      <MenuItem component={NextLink} href="/account/sketches">My Sketches</MenuItem>
+      <MenuItem disabled={!canSave} onClick={() => void begin('save')}>Save Sketch</MenuItem>
+      <MenuItem disabled={!canSave} onClick={() => void begin('copy')}>Save As</MenuItem>
+      <MenuItem disabled={!canSave} onClick={() => void begin('open')}>Open Sketch</MenuItem>
+      <MenuItem disabled={!canSave} component={NextLink} href="/account/sketches">My Sketches</MenuItem>
       {presentation && <MenuItem onClick={() => { setAnchor(null); presentation.run(); }}>{presentation.label}</MenuItem>}
     </Menu>
     <Dialog open={mode !== null} onClose={() => !busy && setMode(null)} fullWidth maxWidth="sm">
@@ -67,7 +71,7 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
           {rows.map(row => <Button key={row.id} variant="outlined" onClick={() => { try { openSavedSketch(row); } catch { setError('Unable to open sketch.'); } }}>{row.name}</Button>)}
         </>}
       </Stack></DialogContent>
-      <DialogActions><Button disabled={busy} onClick={() => setMode(null)}>Close</Button>{mode === 'save' && <Button variant="contained" disabled={busy || !name.trim() || !snapshot} onClick={() => void save()}>Save</Button>}</DialogActions>
+      <DialogActions><Button disabled={busy} onClick={() => setMode(null)}>Close</Button>{mode === 'save' && <Button variant="contained" disabled={busy || !canSave || !name.trim() || !snapshot} onClick={() => void save()}>Save</Button>}</DialogActions>
     </Dialog>
     <Snackbar open={Boolean(notice)} message={notice} autoHideDuration={4000} onClose={() => setNotice('')} />
   </>;
