@@ -1,5 +1,5 @@
 'use client';
-import { takeOpenedSketch } from '@/lib/sketches/open';
+import { takeOpenedSketch, type SavedSketch } from '@/lib/sketches/open';
 import { copySketchLink } from '@/lib/sketches/codec';
 
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
@@ -9,7 +9,7 @@ import {ElectricSeaSource,defaultElectricSeaSettings,type ElectricSeaSettings,ty
 import {useSignalRouterClient} from '@/components/signals/router-provider';
 
 export type DspInputMode='manual'|'electric-sea';
-interface ContextValue{manualParameters:DspParameters;parameters:DspParameters;inputMode:DspInputMode;electricSettings:ElectricSeaSettings;electricSea:ElectricSeaSnapshot;ready:boolean;engine:DspEngineContract;audioStatus:DspEngineStatus;setInputMode:(mode:DspInputMode)=>void;setElectricSettings:(values:Partial<ElectricSeaSettings>)=>void;setParameter:<K extends keyof DspParameters>(key:K,value:DspParameters[K])=>void;setOscillator:(id:string,values:Partial<DspOscillator>)=>void;setOscillatorCount:(count:number)=>void;connectSlotMicrophone:()=>void;slotMicrophoneConnected:boolean;slotMicrophonePending:boolean;slotMicrophoneError:string|null;setMonitorMuted:(muted:boolean)=>Promise<void>;enterLesson:(slug:LessonSlug)=>void;applyParameters:(values:Partial<DspParameters>)=>void;resetLesson:(slug:LessonSlug)=>void;resetAllLessons:()=>void;copyLink:()=>Promise<void>;openPresentation:()=>void;channelRef:React.MutableRefObject<BroadcastChannel|null>}
+interface ContextValue{openedSketch:SavedSketch|null;manualParameters:DspParameters;parameters:DspParameters;inputMode:DspInputMode;electricSettings:ElectricSeaSettings;electricSea:ElectricSeaSnapshot;ready:boolean;engine:DspEngineContract;audioStatus:DspEngineStatus;setInputMode:(mode:DspInputMode)=>void;setElectricSettings:(values:Partial<ElectricSeaSettings>)=>void;setParameter:<K extends keyof DspParameters>(key:K,value:DspParameters[K])=>void;setOscillator:(id:string,values:Partial<DspOscillator>)=>void;setOscillatorCount:(count:number)=>void;connectSlotMicrophone:()=>void;slotMicrophoneConnected:boolean;slotMicrophonePending:boolean;slotMicrophoneError:string|null;setMonitorMuted:(muted:boolean)=>Promise<void>;enterLesson:(slug:LessonSlug)=>void;applyParameters:(values:Partial<DspParameters>)=>void;resetLesson:(slug:LessonSlug)=>void;resetAllLessons:()=>void;copyLink:()=>Promise<void>;openPresentation:()=>void;channelRef:React.MutableRefObject<BroadcastChannel|null>}
 const Context=createContext<ContextValue|null>(null),STORAGE='dsp-for-artists:v6:lessons',LEGACY_STORAGE_KEYS=['dsp-for-artists:v5:lessons','dsp-for-artists:v4:lessons','dsp-for-artists:v3:lessons'];
 const defaultsFor=(slug:LessonSlug):DspParameters=>({...baseParameters,...lessonBySlug(slug)!.defaults});
 type LessonStates=Partial<Record<LessonSlug,DspParameters>>;
@@ -19,6 +19,7 @@ export function DspCourseProvider({children}:{children:ReactNode}){
  const router=useSignalRouterClient(),[source]=useState(()=>new ElectricSeaSource(router));
  const[manualParameters,setParameters]=useState(baseParameters),[inputMode,setInputMode]=useState<DspInputMode>('manual'),[electricSettings,setElectricSettingsState]=useState(defaultElectricSeaSettings),[ready,setReady]=useState(false),[engine]=useState(()=>new DspEngine(baseParameters)),[audioStatus,setAudioStatus]=useState<DspEngineStatus>(()=>engine.getStatus());
  const electricSea=useSyncExternalStore(source.subscribe,source.getSnapshot,source.getSnapshot);
+ const [openedSketch,setOpenedSketch]=useState<SavedSketch|null>(null);
  const slots=manualParameters.oscillators;
  const micSlots=useMemo(()=>new Set(slots.flatMap((slot,index)=>slot.source==='mic'?[index]:[])),[slots]);
  const parameters=useMemo(()=>{
@@ -34,7 +35,7 @@ export function DspCourseProvider({children}:{children:ReactNode}){
    })};
  },[electricSea.oscillators,inputMode,manualParameters,slots]);
  const initialized=useRef(false),activeLesson=useRef<LessonSlug|null>(null),states=useRef<LessonStates>({}),shared=useRef<Partial<DspParameters>>({}),channelRef=useRef<BroadcastChannel|null>(null),session=useRef('');
- useEffect(()=>{if(initialized.current)return;initialized.current=true;states.current=readStates();const opened=takeOpenedSketch('dsp-for-artists');shared.current=opened?.instrument==='dsp-for-artists'?opened.parameters:decodeSketch(new URLSearchParams(location.search).get('sketch'));setReady(true)},[]);
+ useEffect(()=>{if(initialized.current)return;initialized.current=true;states.current=readStates();const opened=takeOpenedSketch('dsp-for-artists');setOpenedSketch(opened);shared.current=opened?.document.instrument==='dsp-for-artists'?opened.document.parameters:decodeSketch(new URLSearchParams(location.search).get('sketch'));setReady(true)},[]);
  useEffect(()=>{if(inputMode==='electric-sea')return source.start()},[inputMode,source]);
  useEffect(()=>source.configure({...electricSettings,maximumVoices:slots.length},micSlots),[electricSettings,slots.length,micSlots,source]);
  useEffect(()=>{if(!ready)return;engine.configure(parameters);channelRef.current?.postMessage({type:'state',parameters})},[engine,parameters,ready]);
@@ -81,7 +82,7 @@ export function DspCourseProvider({children}:{children:ReactNode}){
  const resetAllLessons=useCallback(()=>{const nextStates=Object.fromEntries(lessonSlugs.map(slug=>[slug,defaultsFor(slug)])) as Record<LessonSlug,DspParameters>;states.current=nextStates;sessionStorage.setItem(STORAGE,JSON.stringify(nextStates));const slug=activeLesson.current;if(slug)setParameters(nextStates[slug])},[setParameters]);
  const copyLink=useCallback(async()=>{await copySketchLink(encodeSketch(manualParameters))},[manualParameters]);
  const openPresentation=useCallback(()=>{channelRef.current?.close();session.current=crypto.randomUUID();channelRef.current=new BroadcastChannel(`dsp-for-artists:${session.current}`);channelRef.current.onmessage=event=>{if(event.data?.type==='ready')channelRef.current?.postMessage({type:'state',parameters})};window.open(`/lab/dsp-for-artists/presentation?session=${session.current}`,'_blank','noopener');channelRef.current.postMessage({type:'state',parameters})},[parameters]);
- const value=useMemo(()=>({manualParameters,parameters,inputMode,electricSettings,electricSea,ready,engine,audioStatus,setInputMode,setElectricSettings,setParameter,setOscillator,setOscillatorCount,connectSlotMicrophone,slotMicrophoneConnected,slotMicrophonePending,slotMicrophoneError,setMonitorMuted,enterLesson,applyParameters,resetLesson,resetAllLessons,copyLink,openPresentation,channelRef}),[manualParameters,parameters,inputMode,electricSettings,electricSea,ready,engine,audioStatus,setInputMode,setElectricSettings,setParameter,setOscillator,setOscillatorCount,connectSlotMicrophone,slotMicrophoneConnected,slotMicrophonePending,slotMicrophoneError,setMonitorMuted,enterLesson,applyParameters,resetLesson,resetAllLessons,copyLink,openPresentation]);
+ const value=useMemo(()=>({openedSketch,manualParameters,parameters,inputMode,electricSettings,electricSea,ready,engine,audioStatus,setInputMode,setElectricSettings,setParameter,setOscillator,setOscillatorCount,connectSlotMicrophone,slotMicrophoneConnected,slotMicrophonePending,slotMicrophoneError,setMonitorMuted,enterLesson,applyParameters,resetLesson,resetAllLessons,copyLink,openPresentation,channelRef}),[openedSketch,manualParameters,parameters,inputMode,electricSettings,electricSea,ready,engine,audioStatus,setInputMode,setElectricSettings,setParameter,setOscillator,setOscillatorCount,connectSlotMicrophone,slotMicrophoneConnected,slotMicrophonePending,slotMicrophoneError,setMonitorMuted,enterLesson,applyParameters,resetLesson,resetAllLessons,copyLink,openPresentation]);
  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export function useDspCourse(){const value=useContext(Context);if(!value)throw new Error('DSP course provider missing');return value}
