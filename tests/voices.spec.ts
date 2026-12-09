@@ -126,6 +126,7 @@ test('releases notes when analysis becomes unready and ignores late MIDI permiss
   await page.getByRole('navigation').getByRole('link', { name: 'Signal Voices', exact: true }).click();
   await expect.poll(async () => { socket.send(JSON.stringify(voices())); return page.getByRole('button', { name: 'enable MIDI', exact: true }).isEnabled(); }).toBe(true);
   await page.getByRole('button', { name: 'enable MIDI', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as { resolveMidi?: unknown }).resolveMidi)).toBe('function');
   await page.getByRole('navigation').getByRole('link', { name: 'Indoor Sky', exact: true }).click();
   await page.evaluate(() => (window as unknown as { resolveMidi: (access: unknown) => void }).resolveMidi({ outputs: new Map(), onstatechange: null }));
   await expect(page.getByRole('heading', { name: 'Indoor Sky', exact: true })).toBeVisible();
