@@ -1,3 +1,4 @@
+import { modelOscillatorPower, spectrumPowerToDb } from './modeled-spectrum';
 import {activeMicSlots, micSettings, type DspParameters} from './course';
 
 export const DSP_BANDS = 256;
@@ -285,6 +286,44 @@ export class DspEngine implements DspEngineContract {
     if(this.status.state==='running')this.setStatus('running',this.sourceMessage());
   }
 
+  startPreview() {
+    if (!this.timer) this.timer = setInterval(() => this.analyze(), DSP_ANALYSIS_INTERVAL_MS);
+  }
+
+  private analyzePreview() {
+    const sampleRate = 48000, fftSize = this.parameters.fftSize;
+    const sources = this.parameters.oscillators.filter(source => source.playing && source.source !== 'mic');
+    const sourceFftBandsDb: Record<string, Float32Array<ArrayBuffer>> = Object.create(null);
+    const sourceCwtBandsDb: Record<string, Float32Array<ArrayBuffer>> = Object.create(null);
+    const fft = new Float64Array(DSP_BANDS), cwt = new Float64Array(DSP_BANDS);
+    for (const source of sources) {
+      const power = modelOscillatorPower(source, 'fft', this.parameters.cwtCycles, sampleRate);
+      sourceFftBandsDb[source.id] = Float32Array.from(power, spectrumPowerToDb);
+      power.forEach((value, i) => { fft[i] += value; });
+      if (this.parameters.analysis === 'cwt') {
+        const values = modelOscillatorPower(source, 'cwt', this.parameters.cwtCycles, sampleRate);
+        sourceCwtBandsDb[source.id] = Float32Array.from(values, spectrumPowerToDb);
+        values.forEach((value, i) => { cwt[i] += value; });
+      }
+    }
+    const timestamp = performance.now();
+    const waveform = new Float32Array(fftSize);
+    let energy = 0;
+    for (let i = 0; i < waveform.length; i++) {
+      const time = timestamp / 1000 + (i - waveform.length) / sampleRate;
+      let value = 0;
+      for (const source of sources) {
+        const phase = ((time * source.frequency + source.phase / 360) % 1 + 1) % 1;
+        const wave = source.waveform === 'square' ? (phase < .5 ? 1 : -1) : source.waveform === 'triangle' ? 1 - 4 * Math.abs(phase - .5) : source.waveform === 'sawtooth' ? 2 * phase - 1 : Math.sin(phase * 2 * Math.PI);
+        value += .35 * Math.pow(10, source.levelDb / 20) * wave;
+      }
+      waveform[i] = value; energy += value * value;
+    }
+    const frame: DspAnalysisFrame = { sequence: ++this.sequence, timestamp, sampleRate, fftSize, fftBinsDb: new Float32Array(fftSize / 2).fill(-120), fftBandsDb: Float32Array.from(fft, spectrumPowerToDb), sourceFftBandsDb, cwtBandsDb: Float32Array.from(cwt, spectrumPowerToDb), sourceCwtBandsDb, waveform, rms: Math.sqrt(energy / waveform.length) };
+    this.latestFrame = frame;
+    for (const listener of this.listeners) listener(frame);
+  }
+
   async start() {
     try {
       this.ensureGraph();
@@ -500,7 +539,7 @@ export class DspEngine implements DspEngineContract {
 
   private analyze() {
     const analysisStarted = performance.now();
-    if (!this.context || !this.analyser || !this.cwtAnalyser || this.context.state !== 'running') return;
+    if (!this.context || !this.analyser || !this.cwtAnalyser || this.context.state !== 'running') { if (this.status.state !== 'paused') this.analyzePreview(); return; }
     if (this.fftData.length !== this.analyser.frequencyBinCount) this.fftData = new Float32Array(this.analyser.frequencyBinCount);
     if (this.waveformData.length !== this.analyser.fftSize) this.waveformData = new Float32Array(this.analyser.fftSize);
     this.analyser.getFloatFrequencyData(this.fftData);

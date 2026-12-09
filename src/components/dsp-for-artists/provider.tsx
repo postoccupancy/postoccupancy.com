@@ -41,7 +41,7 @@ export function DspCourseProvider({children}:{children:ReactNode}){
  useEffect(()=>{if(!ready)return;engine.configure(parameters);channelRef.current?.postMessage({type:'state',parameters})},[engine,parameters,ready]);
  useEffect(()=>{if(!ready)return;const slug=activeLesson.current;if(slug){states.current[slug]=manualParameters;sessionStorage.setItem(STORAGE,JSON.stringify(states.current))}},[manualParameters,ready]);
  useEffect(()=>engine.subscribe(frame=>channelRef.current?.postMessage({type:'analysis',frame})),[engine]);useEffect(()=>engine.subscribeStatus(setAudioStatus),[engine]);
- useEffect(()=>{if(!ready)return;const resume=()=>{void engine.start().catch(()=>{});window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)};window.addEventListener('click',resume);window.addEventListener('keydown',resume);return()=>{window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)}},[engine,ready]);
+ useEffect(()=>{if(!ready)return;engine.startPreview();const resume=()=>{void engine.start().catch(()=>{});window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)};window.addEventListener('click',resume);window.addEventListener('keydown',resume);return()=>{window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)}},[engine,ready]);
  const disposalTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
  useEffect(()=>{
    if(disposalTimer.current!==null){
