@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, boolean, index } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, boolean, index, uuid, jsonb } from 'drizzle-orm/pg-core';
 
 // Better Auth core identity schema; review against the installed version before migration.
 export const user = pgTable('user', {
@@ -43,3 +43,15 @@ export const verification = pgTable('verification', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 }, t => [index('verification_identifier_idx').on(t.identifier)]);
+
+import type { SketchDocument } from '../sketches/document';
+
+export const sketch = pgTable('sketch', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  document: jsonb('document').$type<SketchDocument>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [index('sketch_user_updated_idx').on(t.userId, t.updatedAt)]);
