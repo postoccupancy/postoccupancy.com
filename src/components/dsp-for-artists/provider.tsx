@@ -34,7 +34,7 @@ export function DspCourseProvider({children}:{children:ReactNode}){
    })};
  },[electricSea.oscillators,inputMode,manualParameters,slots]);
  const initialized=useRef(false),activeLesson=useRef<LessonSlug|null>(null),states=useRef<LessonStates>({}),shared=useRef<Partial<DspParameters>>({}),channelRef=useRef<BroadcastChannel|null>(null),session=useRef('');
- useEffect(()=>{if(initialized.current)return;initialized.current=true;states.current=readStates();const opened=takeOpenedSketch();shared.current=opened?.instrument==='dsp-for-artists'?opened.parameters:decodeSketch(new URLSearchParams(location.search).get('sketch'));setReady(true)},[]);
+ useEffect(()=>{if(initialized.current)return;initialized.current=true;states.current=readStates();const opened=takeOpenedSketch('dsp-for-artists');shared.current=opened?.instrument==='dsp-for-artists'?opened.parameters:decodeSketch(new URLSearchParams(location.search).get('sketch'));setReady(true)},[]);
  useEffect(()=>{if(inputMode==='electric-sea')return source.start()},[inputMode,source]);
  useEffect(()=>source.configure({...electricSettings,maximumVoices:slots.length},micSlots),[electricSettings,slots.length,micSlots,source]);
  useEffect(()=>{if(!ready)return;engine.configure(parameters);channelRef.current?.postMessage({type:'state',parameters})},[engine,parameters,ready]);

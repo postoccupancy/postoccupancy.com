@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import NextLink from 'next/link';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Snackbar, Stack, TextField, Typography } from '@mui/material';
 import MoreVert from '@mui/icons-material/MoreVert';
 import { parseSketchDocument, sketchPath, type SketchDocument } from '@/lib/sketches/document';
 
@@ -30,7 +30,7 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
   const [notice, setNotice] = useState('');
   async function begin(next: 'save' | 'open') {
     setAnchor(null); setError(''); setNotice(''); setMode(next);
-    if (next === 'save') { setSnapshot(capture()); setName(''); setDescription(''); return; }
+    if (next === 'save') { try { setSnapshot(capture()); setName(''); setDescription(''); } catch { setSnapshot(null); setError('Unable to capture sketch.'); } return; }
     setRows([]); setBusy(true);
     try { setRows(await sketchRequest('')); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -58,8 +58,8 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
           {rows.map(row => <Button key={row.id} variant="outlined" onClick={() => { try { openSavedSketch(row); } catch { setError('Unable to open sketch.'); } }}>{row.name}</Button>)}
         </>}
       </Stack></DialogContent>
-      <DialogActions><Button disabled={busy} onClick={() => setMode(null)}>Close</Button>{mode === 'save' && <Button variant="contained" disabled={busy || !name.trim()} onClick={() => void save()}>Save</Button>}</DialogActions>
+      <DialogActions><Button disabled={busy} onClick={() => setMode(null)}>Close</Button>{mode === 'save' && <Button variant="contained" disabled={busy || !name.trim() || !snapshot} onClick={() => void save()}>Save</Button>}</DialogActions>
     </Dialog>
-    <Dialog open={Boolean(notice)} onClose={() => setNotice('')}><DialogContent>{notice}</DialogContent><DialogActions><Button onClick={() => setNotice('')}>OK</Button></DialogActions></Dialog>
+    <Snackbar open={Boolean(notice)} message={notice} autoHideDuration={4000} onClose={() => setNotice('')} />
   </>;
 }
