@@ -24,17 +24,26 @@
     "@mui/material": "9.4.0",
     "@mui/material-nextjs": "9.4.0",
     "@next/mdx": "^16.3.6",
+    "better-auth": "^1.7.30",
+    "drizzle-orm": "^0.45.4",
     "next": "16.3.6",
+    "nodemailer": "^10.6.5",
     "p5": "1.9.0",
+    "pg": "^8.23.1",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
+    "@next/env": "^16.5.1",
     "@playwright/test": "^1.63.0",
     "@types/mdx": "^2.0.14",
     "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "drizzle-kit": "^0.31.11",
     "eslint": "9.39.5",
     "eslint-config-next": "16.3.6",
     "typescript": "^5.9.0"

@@ -112,7 +112,7 @@ test('routes notes and all beat levels, applies CC ranges, and stops output on c
 test('releases notes when analysis becomes unready and ignores late MIDI permission', async ({ context, page }) => {
   await simulateOutputs(context);
   let socket!: WebSocketRoute;
-  await page.routeWebSocket('wss://rf.postoccupancy.com', (ws) => { socket = ws; ws.onMessage(() => ws.send(JSON.stringify(voices()))); });
+  await page.routeWebSocket('wss://rf.postoccupancy.com', (ws) => { socket = ws; ws.onMessage((raw) => { const message = JSON.parse(String(raw)); if (message.type === 'resident_subscribe' && message.enabled) ws.send(JSON.stringify(voices())); }); });
   await page.goto(route);
   await page.getByRole('button', { name: 'enable MIDI', exact: true }).click();
   await page.getByRole('combobox', { name: 'output', exact: true }).selectOption('test');
@@ -124,7 +124,9 @@ test('releases notes when analysis becomes unready and ignores late MIDI permiss
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: () => new Promise((resolve) => Object.assign(window, { resolveMidi: resolve })) });
   });
   await page.getByRole('navigation').getByRole('link', { name: 'Signal Voices', exact: true }).click();
+  await expect.poll(async () => { socket.send(JSON.stringify(voices())); return page.getByRole('button', { name: 'enable MIDI', exact: true }).isEnabled(); }).toBe(true);
   await page.getByRole('button', { name: 'enable MIDI', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as { resolveMidi?: unknown }).resolveMidi)).toBe('function');
   await page.getByRole('navigation').getByRole('link', { name: 'Indoor Sky', exact: true }).click();
   await page.evaluate(() => (window as unknown as { resolveMidi: (access: unknown) => void }).resolveMidi({ outputs: new Map(), onstatechange: null }));
   await expect(page.getByRole('heading', { name: 'Indoor Sky', exact: true })).toBeVisible();

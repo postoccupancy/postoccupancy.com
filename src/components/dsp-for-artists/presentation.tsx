@@ -1,6 +1,6 @@
 'use client';
 import { pressureCalibrationKey, readPressureCalibration } from '@/lib/dsp-for-artists/pressure-calibration';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -10,19 +10,31 @@ import { baseParameters, validateParameters, type DspParameters } from '@/lib/ds
 import type { DspAnalysisFrame } from '@/lib/dsp-for-artists/engine';
 import { DspCanvas } from './canvas';
 
+const calibrationEvent = 'dsp-pressure-calibration-change';
+
+function subscribeCalibration(notify: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === pressureCalibrationKey || event.key === null) notify();
+  };
+  window.addEventListener('storage', onStorage);
+  window.addEventListener(calibrationEvent, notify);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(calibrationEvent, notify);
+  };
+}
+
+const serverCalibration = () => null;
+
 export function DspPresentation() {
   const params = useSearchParams();
   const [parameters, setParameters] = useState<DspParameters>(baseParameters);
   const [connected, setConnected] = useState(false);
-  const [calibration, setCalibration] = useState<number | null>(null);
+  const calibration = useSyncExternalStore(subscribeCalibration, readPressureCalibration, serverCalibration);
   const [calibrating, setCalibrating] = useState(false);
   const [length, setLength] = useState('');
   const lineRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<DspAnalysisFrame | null>(null);
-
-  useEffect(() => {
-    setCalibration(readPressureCalibration());
-  }, []);
 
   useEffect(() => {
     const session = params.get('session');
@@ -53,7 +65,7 @@ export function DspPresentation() {
         const value = pixels / measuredMeters;
         if (!Number.isFinite(value) || value <= 0) return;
         localStorage.setItem(pressureCalibrationKey, String(value));
-        setCalibration(value);
+        window.dispatchEvent(new Event(calibrationEvent));
         setCalibrating(false);
       }}>
         <Typography>Measure the line end to end on the display or wall.</Typography>

@@ -2,9 +2,10 @@ import { gaussianSpectralPeak, waveFftPeak } from '../spectral-peak';
 import type { DspOscillator, DspParameters } from './course';
 import { DSP_BANDS, dspBandFrequency } from './engine';
 
-const frequencies = Float64Array.from({length: DSP_BANDS}, (_, index) => dspBandFrequency(index));
+
 
 export function modelOscillatorPower(source: DspOscillator, analysis: DspParameters['analysis'], cycles: number, sampleRate: number) {
+  const frequencies = Float64Array.from({length: DSP_BANDS}, (_, index) => dspBandFrequency(index));
   const output = new Float64Array(DSP_BANDS);
   const level = .35 * Math.pow(10, source.levelDb / 20);
   const limit = source.waveform === 'sine' ? 1 : Math.floor(sampleRate / (2 * source.frequency));

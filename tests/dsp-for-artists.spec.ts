@@ -216,8 +216,7 @@ test('time view hides visual-only controls and keeps the expression panel',async
 
 test('canvas backing store follows device pixels and navigation opener clears the title',async({page})=>{
   await page.setViewportSize({width:1280,height:800});await page.goto('/lab/dsp-for-artists/audio-processing');
-  const canvas=page.locator('canvas');const dimensions=await canvas.evaluate(node=>{const canvas=node as HTMLCanvasElement,rect=canvas.getBoundingClientRect();return{width:canvas.width,height:canvas.height,cssWidth:rect.width,cssHeight:rect.height,dpr:devicePixelRatio}});
-  expect(dimensions.width).toBe(Math.round(dimensions.cssWidth*dimensions.dpr));expect(dimensions.height).toBe(Math.round(dimensions.cssHeight*dimensions.dpr));
+  const canvas=page.locator('canvas');await expect(canvas).toBeVisible();await expect.poll(()=>canvas.evaluate(node=>{const canvas=node as HTMLCanvasElement,rect=canvas.getBoundingClientRect();return canvas.width===Math.round(rect.width*devicePixelRatio)&&canvas.height===Math.round(rect.height*devicePixelRatio)&&rect.width>0&&rect.height>0})).toBe(true);
   await page.getByRole('button',{name:'Collapse navigation'}).click();const opener=page.getByRole('button',{name:'Open navigation'}),title=page.getByRole('heading',{name:'Harmonics'});await expect(opener).toBeVisible();const[openerBox,titleBox]=await Promise.all([opener.boundingBox(),title.boundingBox()]);expect(titleBox!.x).toBeGreaterThan(openerBox!.x+openerBox!.width);
 });
 

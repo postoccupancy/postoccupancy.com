@@ -24,6 +24,51 @@ npm run dev
 
 Open http://localhost:3001. Development and production preview use port 3001 to leave port 3000 available for Grafana. No environment variables are required. Node dashboards connect to the public Pi router; the rest of the site also works offline. Inter is served locally from the installed font package.
 
+## Local application infrastructure (Docker Compose)
+
+The existing native Next.js workflow remains unchanged. Docker Desktop (or a compatible Docker Engine with Compose v2) is needed only for the new supporting services. See [architecture](ARCHITECTURE.md).
+
+From the repository root, start Docker Desktop and wait for the engine to be ready:
+
+```sh
+docker version
+docker compose version
+docker compose config
+docker compose up -d --wait
+docker compose ps
+```
+
+Compose downloads PostgreSQL 17 Alpine and Mailpit images on first use. Both host bindings are loopback-only. PostgreSQL listens at 127.0.0.1:5432, SMTP at 127.0.0.1:1025, and the Mailpit inbox at http://localhost:8025. The database password is intentionally a local-only development value, never a production credential.
+
+Verify the database and email catcher:
+
+```sh
+docker compose exec postgres psql -U postoccupancy -d postoccupancy -c 'SELECT current_database(), current_user;'
+printf 'From: dev@postoccupancy.test\r\nTo: test@example.test\r\nSubject: Local smoke test\r\n\r\nHello from Post Occupancy.\r\n' | curl --url smtp://127.0.0.1:1025 --mail-from dev@postoccupancy.test --mail-rcpt test@example.test --upload-file -
+```
+
+Open the Mailpit inbox to see the message. It is captured locally, not delivered to the internet. No Next.js integration is implemented yet.
+
+Copy .env.example to .env.local only if it does not already exist; otherwise merge the new entries manually. Never overwrite existing router settings or secrets. Compose reads .env for optional host port overrides; Next.js reads .env.local. If a port is occupied, set the corresponding POSTOCCUPANCY_*_PORT in .env and update DATABASE_URL or SMTP_PORT in .env.local to match. Do not commit either file.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open http://localhost:3001 as before. For infrastructure troubleshooting:
+
+```sh
+docker compose logs --tail=100 postgres mailpit
+docker compose stop
+docker compose start
+docker compose down
+```
+
+Stop pauses the services; down removes containers and the Compose network but preserves the named postgres_data volume. Do not use down -v unless you deliberately want to delete the local database. Mailpit messages are disposable and may disappear on container replacement. The volume is not a backup.
+
+No database schema, auth library, production Dockerfile, Medusa or relay is introduced in this step. Run the smoke checks above on your workstation before proceeding to migrations.
+
 ## Checks
 
 ```sh
