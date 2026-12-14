@@ -1,6 +1,6 @@
 # Post Occupancy architecture
 
-Status: working architecture, 2026-12-08. This document records agreed direction and proposed implementation details; it does not claim that the new services exist.
+Status: working architecture, hosting direction revised 2026-12-14. This document records agreed direction and proposed implementation details; it does not claim that the new services exist.
 
 ## Product and boundaries
 
@@ -9,7 +9,7 @@ Post Occupancy is a public research, education and creative practice with a comm
 | Domain | Repository | Runtime / responsibility |
 | --- | --- | --- |
 | Acquisition (Resident Frequency) | indoor-sky, electric-sky | ESP32 firmware |
-| Distribution (Electric Sea) | electric-sea | Pi Node.js hub, WSS via Cloudflare Tunnel; independently deployed DigitalOcean Node.js relay |
+| Distribution (Electric Sea) | electric-sea | Pi Node.js hub, WSS via Cloudflare Tunnel; independently deployed Node.js relay on the Windows PC initially |
 | Analysis (Weather Brain) | weather-brain | Local PC FastAPI, PostgreSQL, private RAG over authorized data snapshots |
 | Application | postoccupancy.com | Next.js, Better Auth, POE, learning, creative tools, storefront UI |
 | Commerce | postoccupancy-commerce (proposed) | Medusa, Stripe, merchant administration |
@@ -33,13 +33,13 @@ Source inspection: package.json, package-lock.json (root), next.config.ts, tscon
 
 1. **Runtime:** self-hostable Next.js App Router on Node; no Hono or separate general API repository. Public content remains statically generated where practical; private pages and route handlers use runtime. Keep domain logic separate from framework adapters.
 2. **Identity:** Better Auth with PostgreSQL, proposed Drizzle adapter and versioned migrations. No Supabase. Email verification/recovery, secure HTTP-only cookies, trusted origins, rate limiting and secret management. OAuth optional later. Server validates sessions and authorization for every protected operation; UI visibility is not authorization.
-3. **Data:** managed PostgreSQL for cloud application state; local Weather Brain database remains separate. Medusa may share the managed cluster using a separate database and least-privilege credentials, subject to capacity. PostgreSQL RLS is native and optional defense in depth; if used, set verified identity/tenant context transaction-locally and test pooled connections and role bypass. Never expose database credentials to browser.
+3. **Data:** reuse native PostgreSQL 17 on the Windows PC initially, with separate production databases and least-privilege roles for Post Occupancy and Medusa; preserve Weather Brain and isolate development. PostgreSQL RLS is native and optional defense in depth; if used, set verified identity/tenant context transaction-locally and test pooled connections and role bypass. Never expose database credentials to browser.
 4. **Tenancy:** Better Auth organization plugin is proposed for memberships/invitations. Personal resources belong to users; buildings, spaces, devices and evaluations belong to organizations. Scope all queries and mutations to verified membership and resource permissions; deny by default. Residents, managers and administrators have distinct capabilities; unit-level access requires additional resource policy. Test cross-tenant ID substitution and membership revocation.
 5. **Streaming:** independent Electric Sea relay service. Public demo and private deployments must be explicitly separated. Use short-lived scoped credentials issued by application server, validated by relay, with deployment identity, expiry, subscription and command scopes; design revocation/reconnect and origin checks. Never trust client-supplied tenant IDs. Authenticate upstream hubs. Keep existing offline mode functional without granting access to private cloud resources.
 6. **Commerce:** Medusa selected, Stripe proposed. Separate backend and merchant admin; secure mapping between Better Auth users and Medusa customers, no duplicate user-facing login. Payment webhooks verified and idempotent; entitlement granted only after authoritative payment/enrollment state. Free courses/data, optional payments, custom quotes and physical products may use different workflows. No multi-vendor implementation initially.
 7. **POE:** distinguish monitoring from evaluation: observations, occupant reports, investigations, interventions and verification. Home Assistant remains automation engine; private gateway and server-side credentials, read-only first, explicit command allowlists and audit trail later. Private AI inference uses authorized snapshots; enforce tenant boundaries at retrieval and output. No automatic publication of building data; explicit consent, licensing and privacy review before sharing. Safety-critical controls must not depend on cloud availability.
 8. **Development:** hybrid default: native Next.js hot reload plus Docker Compose PostgreSQL and Mailpit. Production Dockerfile and optional full-container profile later. Use pinned compatible versions, persistent volumes, health checks, loopback-only development ports, documented environment variables, migration commands and backup/restore guidance. No production secrets or data in local fixtures.
-9. **Hosting:** separate DigitalOcean services for Next.js, Electric Sea relay and later Medusa; managed PostgreSQL. Local PC and Pi remain independently operated. Prior planning allowance $25–32/month before commerce, $37–57 with commerce, excluding extras; not a quote or benchmark. Validate memory, WebSocket limits, Redis/worker needs, email and backups before provisioning.
+9. **Hosting:** native Windows production services on the Weather Brain PC initially, with existing Cloudflare Tunnel ingress and Tailscale administration. Keep the Pi hub independent; deploy the relay separately on the PC. Keep PostgreSQL on the internal SSD; use the external NTFS HDD for backups and archives, with encrypted offsite copies. No paid hosting required initially; migrate individual services when availability or measured capacity warrants it. See SELF_HOSTING.md.
 
 ## Implementation sequence and acceptance gates
 
