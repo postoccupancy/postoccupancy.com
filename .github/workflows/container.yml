@@ -21,7 +21,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/postoccupancy/postoccupancy-web:${{ github.sha }}
+          tags: ghcr.io/postoccupancy/postoccupancy.com:${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/postoccupancy/postoccupancy.com
           cache-from: type=gha
           cache-to: type=gha,mode=max
