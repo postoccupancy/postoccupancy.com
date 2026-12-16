@@ -1,4 +1,5 @@
 'use client';
+import { PageHeader } from '@/layouts/docs/header';
 
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
@@ -52,10 +53,10 @@ export function AccountForm({ mode }: { mode: Mode }) {
     }
   }
 
-  return <Box sx={{ maxWidth: 480, mx: 'auto', px: 3, py: { xs: 8, md: 10 } }}>
+  return <><PageHeader title={titles[mode]} section="Account"/><Box sx={{ maxWidth: 480, mx: 'auto', px: 3, py: { xs: 8, md: 10 } }}>
     <Card variant="outlined" sx={{ p: { xs: 3, sm: 4 } }}>
       <Stack spacing={3}>
-        <Typography variant="h4" component="h1">{titles[mode]}</Typography>
+        
         {mode === 'register' && <Typography color="text.secondary">Create a personal workspace for your Post Occupancy account.</Typography>}
         {invalidLink && <Alert severity="error">This link is invalid or expired. Request a new link or contact support.</Alert>}
         {error && <Alert severity="error">{error}</Alert>}
@@ -81,5 +82,5 @@ export function AccountForm({ mode }: { mode: Mode }) {
         </Stack>}
       </Stack>
     </Card>
-  </Box>;
+  </Box></>;
 }
