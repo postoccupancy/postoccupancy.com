@@ -1,4 +1,5 @@
 'use client';
+import { PageHeader } from '@/layouts/docs/header';
 import NextLink from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -21,9 +22,9 @@ export function AccountDashboard({ name, email }: { name: string; email: string 
       setError('Unable to sign out. Please try again.');
     } finally { setBusy(false); }
   }
-  return <Box sx={{ maxWidth: 800, mx: 'auto', px: 3, py: 8 }}>
+  return <><PageHeader title="Your account" section="Account"/><Box sx={{ maxWidth: 800, mx: 'auto', px: 3, py: 8 }}>
     <Stack spacing={3}>
-      <Typography variant="h4" component="h1">Your account</Typography>
+      
       <Card variant="outlined" sx={{ p: 3 }}>
         <Stack spacing={2}>
           <Typography variant="h6">Profile</Typography>
@@ -36,5 +37,5 @@ export function AccountDashboard({ name, email }: { name: string; email: string 
       </Card>
       <Button component={NextLink} href="/account/sketches" variant="outlined">My Sketches</Button><Typography color="text.secondary">Learning progress and environments will be added in future updates.</Typography>
     </Stack>
-  </Box>;
+  </Box></>;
 }
