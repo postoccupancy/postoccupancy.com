@@ -1,4 +1,5 @@
 'use client';
+import { PageHeader } from '@/layouts/docs/header';
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { Alert, Box, Button, Card, Stack, TextField, Typography } from '@mui/material';
@@ -19,10 +20,10 @@ export default function Page() {
     } catch { setError(true); }
     finally { setBusy(false); }
   }
-  return <Box sx={{ maxWidth: 480, mx: 'auto', px: 3, py: 8 }}>
+  return <><PageHeader title="Verify your email" section="Account"/><Box sx={{ maxWidth: 480, mx: 'auto', px: 3, py: 8 }}>
     <Card variant="outlined" sx={{ p: 3 }}>
       <Stack spacing={2} component="form" onSubmit={submit}>
-        <Typography variant="h4" component="h1">Verify your email</Typography>
+        
         {sent ? <Alert severity="info">If your account requires verification, check your inbox for a link.</Alert> : <>
           <TextField label="Email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} />
           <Button type="submit" variant="contained" disabled={busy}>Send verification link</Button>
@@ -31,5 +32,5 @@ export default function Page() {
         <Button component={Link} href="/account/sign-in">Sign in</Button>
       </Stack>
     </Card>
-  </Box>;
+  </Box></>;
 }
