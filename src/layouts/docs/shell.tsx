@@ -28,7 +28,7 @@ export function DocsShell({ children }: { children: ReactNode }) {
   const opener = useRef<HTMLButtonElement>(null);
   const closer = useRef<HTMLButtonElement>(null);
 
-  if (pathname === '/instruments/processing-sketches/presentation' || pathname === '/lab/dsp-for-artists/presentation') return <>{children}</>;
+  if (pathname.endsWith('/presentation')) return <>{children}</>;
 
   function collapse() {
     setExpanded(false);
