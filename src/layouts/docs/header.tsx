@@ -1,33 +1,155 @@
 'use client';
-import { useState } from 'react';
+
+import { useState, type ReactNode } from 'react';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Box, Button, Breadcrumbs, Typography, Menu, MenuItem, Avatar, Alert } from '@mui/material';
+import {
+  Alert, Avatar, Box, Breadcrumbs, Button, Menu, MenuItem, Stack, Typography
+} from '@mui/material';
 import OpenInNew from '@mui/icons-material/OpenInNew';
 import { authClient } from '@/lib/auth/client';
 
-export function PageHeader({title, section, onPresentation, actions}: {title:string; section?:string; description?:string; onPresentation?:()=>void; actions?:React.ReactNode}) {
-  const {data:session,isPending}=authClient.useSession();
-  const router=useRouter();
-  const [anchor,setAnchor]=useState<HTMLElement|null>(null);
-  const [error,setError]=useState(false);
-  return <Box component="header" sx={{px:{xs:3,sm:5,lg:7},pt:{xs:8,md:7},pb:4,borderBottom:1,borderColor:'divider',display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:2,flexWrap:'wrap'}}>
-    <Box sx={{minWidth:0,flex:1}}>
-      <Breadcrumbs aria-label="Breadcrumb" separator="/" sx={{mb:3,fontSize:12,'& .MuiBreadcrumbs-separator':{mx:1.25,color:'divider'}}}>{section&&<Typography component="span" sx={{fontSize:'inherit'}}>{section}</Typography>}<Typography component="span" aria-current="page" sx={{fontSize:'inherit',color:'text.primary'}}>{title}</Typography></Breadcrumbs>
-      <Typography component="h1" variant="h1" sx={{mb:2}}>{title}</Typography>
+type PageHeaderProps = {
+  title: string;
+  section?: string;
+  onPresentation?: () => void;
+  actions?: ReactNode;
+  contentMaxWidth?: number | 'none';
+};
+
+/**
+ * Follows the Devias Kit PRO two-tier layout:
+ * 64px navigation bar (16px horizontal inset), then the page heading and
+ * contextual actions (24px horizontal inset, aligned with the page body).
+ */
+export function PageHeader({
+  title,
+  section,
+  onPresentation,
+  actions,
+  contentMaxWidth = 'none'
+}: PageHeaderProps) {
+  const { data: session, isPending } = authClient.useSession();
+  const router = useRouter();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [signOutError, setSignOutError] = useState(false);
+
+  async function signOut() {
+    setAnchor(null);
+    setSignOutError(false);
+    try {
+      const result = await authClient.signOut();
+      if (result.error) throw new Error(result.error.message);
+      router.replace('/account/sign-in');
+      router.refresh();
+    } catch {
+      setSignOutError(true);
+    }
+  }
+
+  return (
+    <Box component="header" sx={{ flexShrink: 0 }}>
+      <Box
+        sx={{
+          height: 64,
+          minHeight: 64,
+          px: 2,
+          borderBottom: 1,
+          borderColor: 'divider',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
+          bgcolor: 'background.default'
+        }}
+      >
+        <Breadcrumbs
+          aria-label="Breadcrumb"
+          separator="/"
+          sx={{
+            minWidth: 0,
+            fontSize: 12,
+            '& .MuiBreadcrumbs-separator': { mx: 1.25, color: 'divider' }
+          }}
+        >
+          {section && (
+            <Typography component="span" sx={{ fontSize: 'inherit' }}>
+              {section}
+            </Typography>
+          )}
+          <Typography component="span" aria-current="page" sx={{ fontSize: 'inherit', color: 'text.primary' }}>
+            {title}
+          </Typography>
+        </Breadcrumbs>
+        <Stack direction="row" alignItems="center" spacing={2} sx={{ flexShrink: 0 }}>
+          {onPresentation && (
+            <Button size="small" startIcon={<OpenInNew />} onClick={onPresentation}>
+              Presentation
+            </Button>
+          )}
+          {isPending ? (
+            <Box sx={{ width: 64, height: 32 }} />
+          ) : session?.user ? (
+            <Button
+              aria-label="Profile menu"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(anchor)}
+              onClick={(event) => setAnchor(event.currentTarget)}
+              sx={{ minWidth: 0, px: 0.5 }}
+            >
+              <Avatar sx={{ width: 32, height: 32, fontSize: 12 }}>
+                {session.user.name?.slice(0, 2).toUpperCase() || 'U'}
+              </Avatar>
+            </Button>
+          ) : (
+            <Button component={NextLink} href="/account/sign-in" size="small">
+              Sign in
+            </Button>
+          )}
+        </Stack>
+        <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+          <MenuItem component={NextLink} href="/account" onClick={() => setAnchor(null)}>Account</MenuItem>
+          <MenuItem component={NextLink} href="/account/sketches" onClick={() => setAnchor(null)}>My Sketches</MenuItem>
+          <MenuItem onClick={() => void signOut()}>Sign out</MenuItem>
+        </Menu>
+      </Box>
+      <Box
+        sx={{
+          width: '100%',
+          maxWidth: contentMaxWidth,
+          mx: 'auto',
+          boxSizing: 'border-box',
+          px: 3,
+          py: 3,
+          minHeight: 88,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2
+        }}
+      >
+        <Typography component="h1" variant="h4" sx={{ minWidth: 0 }}>
+          {title}
+        </Typography>
+        {actions && (
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            justifyContent="flex-end"
+            flexWrap="wrap"
+            useFlexGap
+            sx={{ flexShrink: 0 }}
+          >
+            {actions}
+          </Stack>
+        )}
+      </Box>
+      {signOutError && (
+        <Alert severity="error" onClose={() => setSignOutError(false)}>
+          Unable to sign out. Please try again.
+        </Alert>
+      )}
     </Box>
-    <Box sx={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:1}}>
-    <Box sx={{display:'flex',alignItems:'center',gap:1}}>
-      {onPresentation&&<Button size="small" startIcon={<OpenInNew/>} onClick={onPresentation}>Presentation</Button>}
-      {isPending?<Box sx={{width:64}}/>:session?.user?<Button aria-label="Profile menu" aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={e=>setAnchor(e.currentTarget)} endIcon={<span>⌄</span>}><Avatar sx={{width:28,height:28,fontSize:12}}>{session.user.name?.slice(0,2).toUpperCase()||'U'}</Avatar></Button>:<Button component={NextLink} href="/account/sign-in" size="small">Sign in</Button>}
-      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={()=>setAnchor(null)}>
-        <MenuItem component={NextLink} href="/account" onClick={()=>setAnchor(null)}>Account</MenuItem>
-        <MenuItem component={NextLink} href="/account/sketches" onClick={()=>setAnchor(null)}>My Sketches</MenuItem>
-        <MenuItem onClick={async()=>{setAnchor(null);try{const result=await authClient.signOut();if(result.error)throw new Error();router.refresh();}catch{setError(true)}}}>Sign out</MenuItem>
-      </Menu>
-    </Box>
-    {actions&&<Box sx={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:1,flexWrap:'wrap'}}>{actions}</Box>}
-    </Box>
-    {error&&<Alert severity="error" onClose={()=>setError(false)}>Unable to sign out. Please try again.</Alert>}
-  </Box>;
+  );
 }
