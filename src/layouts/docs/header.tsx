@@ -53,7 +53,8 @@ export function PageHeader({
         sx={{
           height: 64,
           minHeight: 64,
-          px: 2,
+          pl: 'calc(16px + var(--navigation-opener-offset, 0px))',
+          pr: 2,
           borderBottom: 1,
           borderColor: 'divider',
           display: 'flex',
@@ -125,7 +126,8 @@ export function PageHeader({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 2
+          gap: 2,
+          flexWrap: 'wrap'
         }}
       >
         <Typography component="h1" variant="h4" sx={{ minWidth: 0 }}>
