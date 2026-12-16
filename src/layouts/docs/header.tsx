@@ -69,7 +69,7 @@ export function PageHeader({
           separator="/"
           sx={{
             minWidth: 0,
-            fontSize: 12,
+            fontSize: 14,
             '& .MuiBreadcrumbs-separator': { mx: 1.25, color: 'divider' }
           }}
         >
@@ -82,7 +82,7 @@ export function PageHeader({
             {title}
           </Typography>
         </Breadcrumbs>
-        <Stack direction="row" alignItems="center" spacing={2} sx={{ flexShrink: 0 }}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexShrink: 0, '& .MuiButton-root': { fontSize: 14 } }}>
           {onPresentation && (
             <Button size="small" startIcon={<OpenInNew />} onClick={onPresentation}>
               Presentation
@@ -137,11 +137,8 @@ export function PageHeader({
           <Stack
             direction="row"
             spacing={1}
-            alignItems="center"
-            justifyContent="flex-end"
-            flexWrap="wrap"
             useFlexGap
-            sx={{ flexShrink: 0 }}
+            sx={{ alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', flexShrink: 0 }}
           >
             {actions}
           </Stack>
