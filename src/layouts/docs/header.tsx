@@ -120,7 +120,7 @@ export function PageHeader({
           maxWidth: contentMaxWidth,
           mx: 'auto',
           boxSizing: 'border-box',
-          px: 3,
+          px: { xs: 2, md: 3 },
           py: 3,
           minHeight: 88,
           display: 'flex',
