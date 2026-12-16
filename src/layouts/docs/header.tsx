@@ -130,7 +130,7 @@ export function PageHeader({
           flexWrap: 'wrap'
         }}
       >
-        <Typography component="h1" variant="h4" sx={{ minWidth: 0 }}>
+        <Typography component="h1" variant="h1" sx={{ minWidth: 0 }}>
           {title}
         </Typography>
         {actions && (
