@@ -62,7 +62,7 @@ export function PatternParty() {
     if (!presentation) setStatus('Presentation window was blocked by the browser.');
   };
 
-  return <Box sx={{height:"100%",display:"grid",gridTemplateRows:"auto minmax(0,1fr)"}}><PageHeader title="Moire Patterns" section="Instruments" description="An interactive collection of signal-driven moire patterns." onPresentation={openPresentation}/><Box ref={root} sx={{ width: '100%', height: '100%', minHeight: 0, bgcolor: '#fff', display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 264px' }, overflow: 'hidden', '& canvas': { display: 'block' } }}>
+  return <Box sx={{height:"100%",display:"grid",gridTemplateRows:"auto minmax(0,1fr)"}}><PageHeader title="Moire Patterns" section="Instruments" onPresentation={openPresentation}/><Box ref={root} sx={{ width: '100%', height: '100%', minHeight: 0, bgcolor: '#fff', display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 264px' }, overflow: 'hidden', '& canvas': { display: 'block' } }}>
       <Box sx={{ minHeight: { xs: 420, md: 0 }, position: 'relative', overflow: 'hidden' }}>
         <Box data-pattern-party="canvas" sx={{ position: 'absolute', inset: 0 }} />
       </Box>
