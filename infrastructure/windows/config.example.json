@@ -1,0 +1,20 @@
+{
+  "dataRoot": "P:\\postoccupancy",
+  "volumeLabel": "Passport",
+  "postgresBin": "C:\\Program Files\\PostgreSQL\\17\\bin",
+  "host": "localhost",
+  "port": 5432,
+  "user": "postgres",
+  "databases": [
+    "postgres"
+  ],
+  "retentionDays": 30,
+  "services": [
+    {
+      "name": "Weather Brain",
+      "execute": "C:\\Users\\PC1\\projects\\weather-brain\\.venv\\Scripts\\python.exe",
+      "arguments": "-m uvicorn app.main:app --host 0.0.0.0 --port 8000",
+      "workingDirectory": "C:\\Users\\PC1\\projects\\weather-brain"
+    }
+  ]
+}

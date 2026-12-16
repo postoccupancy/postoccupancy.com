@@ -1,0 +1,24 @@
+name: Windows infrastructure
+on:
+  push:
+    paths:
+      - 'infrastructure/**'
+      - '.github/workflows/windows-infrastructure.yml'
+  pull_request:
+    paths:
+      - 'infrastructure/**'
+      - '.github/workflows/windows-infrastructure.yml'
+jobs:
+  syntax:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          Get-ChildItem infrastructure/windows -Filter *.ps1 | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+          Get-Content infrastructure/windows/config.example.json -Raw | ConvertFrom-Json | Out-Null
