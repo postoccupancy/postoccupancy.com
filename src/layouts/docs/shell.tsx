@@ -47,7 +47,7 @@ export function DocsShell({ children }: { children: ReactNode }) {
   function sidebar(mobile: boolean) {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 3, py: 3, gap: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 3, height: 64, minHeight: 64, flexShrink: 0, gap: 1 }}>
           <Typography component={NextLink} href="/" onClick={() => setMobileOpen(false)} sx={{ color: 'text.primary', textDecoration: 'none', fontSize: 16, fontWeight: 600, letterSpacing: '-0.04em' }}>
             Post Occupancy Media
           </Typography>
