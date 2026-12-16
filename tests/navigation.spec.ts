@@ -25,13 +25,16 @@ test('all named routes render their title, breadcrumbs, and selected navigation'
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
     const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb', exact: true });
     await expect(nav.getByRole('link', { name: entry.title, exact: true })).toHaveAttribute('aria-current', 'page');
-    if (entry.href === '/instruments/processing-sketches' || entry.href === '/instruments/wave-interference' || entry.href.startsWith('/lab/dsp-for-artists/')) {
-      await expect(breadcrumb).toHaveCount(0);
-      continue;
-    }
     await expect(page.getByRole('heading', { level: 1, name: entry.title, exact: true })).toBeVisible();
-    const section = groups.find((group) => group.items.some((item) => item.href === entry.href));
-    await expect(breadcrumb).toHaveText(`${section!.title}/${entry.title}`);
+    const section = groups.find((group) => group.items.some((item) =>
+      item.href === entry.href || item.children?.some((child) => child.href === entry.href)
+    ));
+    if (entry.href.startsWith('/lab/dsp-for-artists/')) {
+      await expect(breadcrumb).toContainText('Lab / DSP for Artists');
+      await expect(breadcrumb).toContainText(entry.title);
+    } else {
+      await expect(breadcrumb).toHaveText(`${section!.title}/${entry.title}`);
+    }
   }
   expect(errors).toEqual([]);
 });
