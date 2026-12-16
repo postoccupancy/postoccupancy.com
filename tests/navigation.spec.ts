@@ -116,6 +116,31 @@ test('removed pages are absent and moved pages preserve useful legacy links', as
   await expect(page).toHaveURL('/lab/dsp-for-artists');
 });
 
+test('workspaces use fixed 320px side panels and collapsing comments expands only the canvas', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  for (const route of ['/instruments/wave-interference', '/lab/dsp-for-artists/audio-processing']) {
+    await page.goto(route);
+    const panels = page.locator('#main-content aside');
+    const comments = panels.first();
+    const controls = panels.last();
+    await expect(comments.getByRole('button', { name: 'Hide comments' })).toBeVisible();
+    const beforeComments = await comments.boundingBox();
+    const beforeControls = await controls.boundingBox();
+    expect(Math.round(beforeComments!.width)).toBe(320);
+    expect(Math.round(beforeControls!.width)).toBe(320);
+    await comments.getByRole('button', { name: 'Hide comments' }).click();
+    await expect(comments.getByRole('button', { name: 'Show comments' })).toBeVisible();
+    const afterComments = await comments.boundingBox();
+    const afterControls = await controls.boundingBox();
+    expect(Math.round(afterComments!.width)).toBe(36);
+    expect(Math.round(afterControls!.width)).toBe(320);
+    expect(Math.round(afterControls!.x)).toBe(Math.round(beforeControls!.x));
+    await comments.getByRole('button', { name: 'Show comments' }).click();
+    await expect(comments.getByRole('button', { name: 'Hide comments' })).toBeVisible();
+    expect(Math.round((await comments.boundingBox())!.width)).toBe(320);
+  }
+});
+
 test('MDX prose surrounds a working React wave explorer', async ({ page }) => {
   await page.goto('/lab/dsp-for-artists');
   await expect(page.getByRole('heading', { name: 'Frequency and amplitude', exact: true })).toBeVisible();
