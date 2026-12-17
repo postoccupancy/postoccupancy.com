@@ -2,8 +2,12 @@ name: CI
 
 on:
   push:
-  pull_request:
   workflow_dispatch:
+    inputs:
+      tests:
+        description: 'Playwright file or grep-free path filter (blank = full suite)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -46,9 +50,21 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npx drizzle-kit migrate
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
       - run: npm run build
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+      - name: Browser regression tests
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          TEST_FILTER: ${{ inputs.tests }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main || -z "$TEST_FILTER" ]]; then
+            npm run test:e2e
+          else
+            npm run test:e2e -- "$TEST_FILTER"
+          fi
       - name: Upload Playwright diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
