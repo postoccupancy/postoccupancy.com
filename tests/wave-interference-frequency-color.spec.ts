@@ -43,6 +43,6 @@ test('Electric Sea wavefronts retain their emission color across pitch and blend
  expect(edge.neutral).toBeGreaterThan(100);
  expect(edge.chromatic).toBeGreaterThan(100);
  expect(await emittedColors()).toEqual(changed);
- await select('Input','Manual Oscillators');
+ await select('Input','Audio Input');
  await expect(canvas).toHaveAttribute('data-emitted-colors','');
 });

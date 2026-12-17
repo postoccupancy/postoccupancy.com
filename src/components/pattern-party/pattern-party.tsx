@@ -1,4 +1,5 @@
 'use client';
+import { PageHeader } from '@/layouts/docs/header';
 
 import { useEffect, useRef, useState } from 'react';
 import { Box, Button, ButtonGroup, Divider, FormControl, InputLabel, MenuItem, Select, Slider, Stack, Typography } from '@mui/material';
@@ -61,12 +62,12 @@ export function PatternParty() {
     if (!presentation) setStatus('Presentation window was blocked by the browser.');
   };
 
-  return <Box ref={root} sx={{ width: '100%', height: '100%', minHeight: 0, bgcolor: '#fff', display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 264px' }, overflow: 'hidden', '& canvas': { display: 'block' } }}>
+  return <Box sx={{height:"100%",display:"grid",gridTemplateRows:"auto minmax(0,1fr)"}}><PageHeader title="Moire Patterns" section="Instruments" onPresentation={openPresentation}/><Box ref={root} sx={{ width: '100%', height: '100%', minHeight: 0, bgcolor: '#fff', display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 264px' }, overflow: 'hidden', '& canvas': { display: 'block' } }}>
       <Box sx={{ minHeight: { xs: 420, md: 0 }, position: 'relative', overflow: 'hidden' }}>
         <Box data-pattern-party="canvas" sx={{ position: 'absolute', inset: 0 }} />
       </Box>
       <Stack spacing={1.25} sx={{ borderLeft: { md: 1 }, borderTop: { xs: 1, md: 0 }, borderColor: 'divider', overflowY: { md: 'auto' }, px: 1.5, pt: 1, pb: 1.5, bgcolor: 'background.paper', color: 'text.secondary', '& .MuiButton-root': { color: 'text.secondary', borderColor: 'divider', fontSize: 12, fontWeight: 400, letterSpacing: 0, textTransform: 'none' }, '& .MuiTypography-overline': { fontSize: 11, fontWeight: 600, letterSpacing: '0.04em', color: 'text.primary' }, '& .MuiTypography-caption': { fontSize: 12 }, '& .MuiInputBase-root': { fontSize: 13, color: 'text.secondary' } }}>
-        <Stack direction="row" spacing={1}><Button disabled={!ready} variant="outlined" size="small" sx={{ flex: 1 }} onClick={() => void controls.current?.enableMidi()}>Enable MIDI input</Button><Button variant="outlined" size="small" sx={{ flex: 1 }} onClick={openPresentation}>Presentation</Button></Stack>
+        <Stack direction="row" spacing={1}><Button disabled={!ready} variant="outlined" size="small" sx={{ flex: 1 }} onClick={() => void controls.current?.enableMidi()}>Enable MIDI input</Button></Stack>
         <Typography variant="caption" role="status" color="text.secondary">{status}</Typography>
         <Typography variant="caption" color="text.secondary">Router {router.status}</Typography>
         <ButtonGroup size="small" fullWidth>{['Comb', 'Mesh', 'Rings'].map((name, index) => <Button key={name} sx={{ '&.MuiButton-contained': { bgcolor: 'primary.main', color: 'primary.contrastText' } }} variant={mode === index ? 'contained' : 'outlined'} onClick={() => { setMode(index); controls.current?.setMode(index); }}>{name}</Button>)}</ButtonGroup>
@@ -82,5 +83,5 @@ export function PatternParty() {
         {parameters.slice(6).map(([key, label, cc, min, max, step]) => <Box key={key}><Stack direction="row" sx={{ justifyContent: 'space-between' }}><Typography variant="caption">{label}</Typography><Typography variant="caption" color="text.secondary">{cc}</Typography></Stack><Slider size="small" aria-label={label} value={values[key]} min={min} max={max} step={step} onChange={(_, value) => updateParam(key, value as number)} /></Box>)}
         {colors.map(([target, label, channels]) => <Box key={target}><Divider sx={{ mb: 1 }} /><Typography variant="overline" sx={{ lineHeight: 1 }}>{label} · Ch1</Typography>{channels.map(([key, name, cc]) => <Box key={key} sx={{ mt: 0.5 }}><Stack direction="row" sx={{ justifyContent: 'space-between' }}><Typography variant="caption">{name}</Typography><Typography variant="caption" color="text.secondary">{cc}</Typography></Stack><Slider size="small" aria-label={`${label} ${name}`} value={colourValues[target][key]} min={0} max={key === 'h' ? 360 : 100} onChange={(_, value) => updateColour(target, key, value as number)} /></Box>)}</Box>)}
       </Stack>
-  </Box>;
+  </Box></Box>;
 }
