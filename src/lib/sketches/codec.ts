@@ -11,6 +11,7 @@ export function decodeSketchPayload(value: string | null, maxLength: number): un
 
 export function sketchUrl(href: string, encodedState: string): string {
   const url = new URL(href);
+  url.searchParams.delete('savedSketch');
   url.searchParams.set('sketch', encodedState);
   return url.toString();
 }
