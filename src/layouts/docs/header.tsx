@@ -12,6 +12,7 @@ import { authClient } from '@/lib/auth/client';
 type PageHeaderProps = {
   title: string;
   section?: string;
+  breadcrumbTitle?: string;
   onPresentation?: () => void;
   actions?: ReactNode;
   contentMaxWidth?: number | 'none';
@@ -25,6 +26,7 @@ type PageHeaderProps = {
 export function PageHeader({
   title,
   section,
+  breadcrumbTitle = title,
   onPresentation,
   actions,
   contentMaxWidth = 'none'
@@ -53,7 +55,7 @@ export function PageHeader({
         sx={{
           height: 64,
           minHeight: 64,
-          pl: 'calc(16px + var(--navigation-opener-offset, 0px))',
+          pl: { xs: 'calc(16px + var(--navigation-opener-offset, 0px))', md: 'calc(24px + var(--navigation-opener-offset, 0px))' },
           pr: 2,
           borderBottom: 1,
           borderColor: 'divider',
@@ -69,17 +71,18 @@ export function PageHeader({
           separator="/"
           sx={{
             minWidth: 0,
+            ml: contentMaxWidth === 'none' ? 0 : { md: `max(0px, calc((100% - ${contentMaxWidth}px) / 2))` },
             fontSize: 14,
             '& .MuiBreadcrumbs-separator': { mx: 1.25, color: 'divider' }
           }}
         >
-          {section && (
-            <Typography component="span" sx={{ fontSize: 'inherit' }}>
-              {section}
+          {section?.split(' / ').map((part, index) => (
+            <Typography key={index} component="span" sx={{ fontSize: 'inherit' }}>
+              {part}
             </Typography>
-          )}
+          ))}
           <Typography component="span" aria-current="page" sx={{ fontSize: 'inherit', color: 'text.primary' }}>
-            {title}
+            {breadcrumbTitle}
           </Typography>
         </Breadcrumbs>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexShrink: 0, '& .MuiButton-root': { fontSize: 14 } }}>
