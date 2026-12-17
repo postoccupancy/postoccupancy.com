@@ -41,13 +41,15 @@ test('save and restore both instruments through the private sketch library', asy
     await expect(page).toHaveURL(/\/instruments\/wave-interference\?savedSketch=/);
     await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('postoccupancy:open-sketch'))).toBeNull();
     await expect(page.getByText('Wave snapshot',{exact:true})).toBeVisible();
-    await page.getByRole('button',{name:'Plane Waves',exact:true}).click();
+    const visualization = page.getByRole('combobox',{name:'Visualization',exact:true});
+    const nextVisualization = (await visualization.innerText()).includes('Plane Waves') ? 'FFT' : 'Plane Waves';
+    await visualization.click();
+    await page.getByRole('option',{name:nextVisualization,exact:true}).click();
     await expect(page.getByLabel('Unsaved changes')).toBeVisible();
-    await page.evaluate(() => window.addEventListener('beforeunload', event => event.stopImmediatePropagation(), true));
     page.once('dialog', dialog => dialog.accept());
     await page.reload();
     await expect(page.getByLabel('Unsaved changes')).toContainText('Wave snapshot');
-    await expect(page.getByRole('button',{name:'Plane Waves',exact:true})).toHaveAttribute('aria-pressed','true');
+    await expect(visualization).toHaveText(nextVisualization);
     await page.goto('/account/sketches');
     await page.locator('.MuiCard-root').filter({hasText:'Wave snapshot'}).getByRole('button',{name:'Delete'}).click();
     await page.getByRole('dialog').getByRole('button',{name:'Delete',exact:true}).click();
