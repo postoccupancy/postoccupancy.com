@@ -30,7 +30,8 @@ test('all named routes render their title, breadcrumbs, and selected navigation'
       item.href === entry.href || item.children?.some((child) => child.href === entry.href)
     ));
     if (entry.href.startsWith('/lab/dsp-for-artists/')) {
-      await expect(breadcrumb).toContainText('Lab / DSP for Artists');
+      await expect(breadcrumb).toContainText('Lab/DSP for Artists/Lesson ');
+      await expect(breadcrumb.locator('.MuiBreadcrumbs-separator')).toHaveCount(2);
       await expect(breadcrumb).toContainText(entry.title);
     } else {
       await expect(breadcrumb).toHaveText(`${section!.title}/${entry.title}`);
@@ -123,13 +124,20 @@ test('workspaces use fixed 320px side panels and collapsing comments expands onl
     const panels = page.locator('#main-content aside');
     const comments = panels.first();
     const controls = panels.last();
+    if (route.includes('wave-interference')) {
+      await expect(comments.getByRole('button', { name: 'Show comments' })).toBeVisible();
+      await comments.getByRole('button', { name: 'Show comments' }).click();
+    }
     await expect(comments.getByRole('button', { name: 'Hide comments' })).toBeVisible();
+    const beforeToggle = await comments.getByRole('button', { name: 'Hide comments' }).boundingBox();
     const beforeComments = await comments.boundingBox();
     const beforeControls = await controls.boundingBox();
     expect(Math.round(beforeComments!.width)).toBe(320);
     expect(Math.round(beforeControls!.width)).toBe(320);
     await comments.getByRole('button', { name: 'Hide comments' }).click();
     await expect(comments.getByRole('button', { name: 'Show comments' })).toBeVisible();
+    const afterToggle = await comments.getByRole('button', { name: 'Show comments' }).boundingBox();
+    expect(afterToggle!.y).toBe(beforeToggle!.y);
     const afterComments = await comments.boundingBox();
     const afterControls = await controls.boundingBox();
     expect(Math.round(afterComments!.width)).toBe(36);
