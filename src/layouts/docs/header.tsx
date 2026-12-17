@@ -121,7 +121,7 @@ export function PageHeader({
           mx: 'auto',
           boxSizing: 'border-box',
           px: { xs: 2, md: 3 },
-          pt: { xs: 3, md: 8 },
+          pt: 3,
           pb: 3,
           display: 'flex',
           alignItems: 'center',
