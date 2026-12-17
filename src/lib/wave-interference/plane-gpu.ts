@@ -1,0 +1,69 @@
+// Experimental GPU implementation of the existing Screen/Multiply pressure field.
+type Geometry={indices:Uint16Array;fractions:Float32Array;lookupAmp:Float32Array;lookupPhase:Float32Array;lookupWaveNumber:Float32Array;lookupColorPosition?:Float32Array;phaseDistance:number};
+const vertex=`#version 300 es
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
+const fragment=`#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2DArray geometry;
+uniform highp sampler2D history;
+uniform highp sampler2D palette;
+uniform int count,size;
+uniform float exposure,divisor,pulse;
+uniform bool environmental,screen;
+out vec4 result;
+void main(){
+ ivec2 p=ivec2(int(gl_FragCoord.x),size-1-int(gl_FragCoord.y));
+ float sum=0.,weight=0.;vec3 rgb=vec3(0.);
+ for(int l=0;l<64;l++){if(l>=count)break;
+ vec4 g=texelFetch(geometry,ivec3(p,l),0);
+ int i=int(g.x);vec4 a=texelFetch(history,ivec2(i,l),0);
+ vec4 b=texelFetch(history,ivec2(min(i+1,textureSize(history,0).x-1),l),0);
+ vec4 h=mix(a,b,g.y);
+ float amp=environmental?clamp(h.x+exposure,0.,1.):h.x;
+ float v=amp*cos(h.y+h.z*g.z);float w=abs(v);
+ sum+=v;weight+=w;
+ rgb+=w*texelFetch(palette,ivec2(int(floor(clamp(h.w,0.,1.)*1023.+.5)),0),0).rgb;
+ }
+ float n=clamp(sum/divisor,-1.,1.);
+ vec3 hue=weight>1e-8?rgb/weight:vec3(.5);
+ float avg=(hue.r+hue.g+hue.b)/3.;
+ vec3 color;
+ if(screen)color=clamp(max(0.,n)*(1.+pulse),0.,1.)*clamp(vec3(avg)+(hue-avg)*1.5,0.,1.);
+ else color=clamp(clamp(.5+.5*n*(1.+pulse),0.,1.)*(1.+1.5*(hue/max(.15,avg)-1.)),0.,1.);
+ result=vec4(color,1.);
+}`;
+export class PlaneGpu {
+ readonly canvas=document.createElement('canvas');
+ private gl:WebGL2RenderingContext;
+ private program:WebGLProgram;
+ private textures:WebGLTexture[]=[];
+ private cached:Geometry[]|null=null;
+ private historyData=new Float32Array(0);
+ constructor(private size:number,colors:Uint32Array){
+ this.canvas.width=this.canvas.height=size;
+ const gl=this.canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true});
+ if(!gl)throw Error('WebGL2 unavailable');this.gl=gl;
+ const compile=(kind:number,source:string)=>{const s=gl.createShader(kind)!;gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){const log=gl.getShaderInfoLog(s);gl.deleteShader(s);throw Error(log??'Shader compilation failed');}return s;};
+ const vs=compile(gl.VERTEX_SHADER,vertex),fs=compile(gl.FRAGMENT_SHADER,fragment),p=gl.createProgram()!;
+ gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);gl.deleteShader(vs);gl.deleteShader(fs);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p)??'Shader link failed');this.program=p;
+ gl.useProgram(p);gl.viewport(0,0,size,size);
+ for(let i=0;i<3;i++){const t=gl.createTexture()!;this.textures.push(t);gl.activeTexture(gl.TEXTURE0+i);const target=i===0?gl.TEXTURE_2D_ARRAY:gl.TEXTURE_2D;gl.bindTexture(target,t);gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(target,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(target,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);}
+ const palette=new Uint8Array(colors.length*4);colors.forEach((c,i)=>{palette[i*4]=c>>16;palette[i*4+1]=c>>8&255;palette[i*4+2]=c&255;palette[i*4+3]=255;});
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,colors.length,1,0,gl.RGBA,gl.UNSIGNED_BYTE,palette);
+ ['geometry','history','palette'].forEach((n,i)=>gl.uniform1i(gl.getUniformLocation(p,n),i));
+ }
+ render(bands:Geometry[],environmental:boolean,exposure:number,divisor:number,pulse:number,screen:boolean){
+ const gl=this.gl,p=this.program,n=bands.length;if(gl.isContextLost()||n>64||n===0) return false;
+ const width=bands[0].lookupAmp.length;if(width>gl.getParameter(gl.MAX_TEXTURE_SIZE)||n>gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))return false;
+ if(this.cached!==bands){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.textures[0]);gl.texImage3D(gl.TEXTURE_2D_ARRAY,0,gl.RGBA32F,this.size,this.size,n,0,gl.RGBA,gl.FLOAT,null);
+ const data=new Float32Array(this.size*this.size*4);bands.forEach((b,l)=>{for(let i=0;i<b.indices.length;i++){data[i*4]=b.indices[i];data[i*4+1]=b.fractions[i];data[i*4+2]=b.phaseDistance;}gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,l,this.size,this.size,1,gl.RGBA,gl.FLOAT,data);});this.cached=bands;}
+ if(this.historyData.length!==width*n*4)this.historyData=new Float32Array(width*n*4);
+ bands.forEach((b,l)=>{for(let i=0;i<width;i++){const j=(l*width+i)*4;this.historyData[j]=b.lookupAmp[i];this.historyData[j+1]=b.lookupPhase[i];this.historyData[j+2]=b.lookupWaveNumber[i];this.historyData[j+3]=b.lookupColorPosition?.[i]??0;}});
+ gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,this.textures[1]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,width,n,0,gl.RGBA,gl.FLOAT,this.historyData);
+ gl.useProgram(p);gl.uniform1i(gl.getUniformLocation(p,'count'),n);gl.uniform1i(gl.getUniformLocation(p,'size'),this.size);gl.uniform1i(gl.getUniformLocation(p,'environmental'),Number(environmental));gl.uniform1i(gl.getUniformLocation(p,'screen'),Number(screen));
+ for(const [key,value] of Object.entries({exposure,divisor,pulse}))gl.uniform1f(gl.getUniformLocation(p,key),value);
+ gl.drawArrays(gl.TRIANGLES,0,3);return gl.getError()===gl.NO_ERROR&&!gl.isContextLost();
+ }
+ destroy(){this.textures.forEach(t=>this.gl.deleteTexture(t));this.gl.deleteProgram(this.program);this.gl.getExtension('WEBGL_lose_context')?.loseContext();}
+}
