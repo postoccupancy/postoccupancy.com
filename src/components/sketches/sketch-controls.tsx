@@ -35,6 +35,7 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
   const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
   const canSave = !isPending && session?.user.emailVerified === true;
+  const [notice, setNotice] = useState('');
   const [restored, setRestored] = useState(false);
   const callbacks = useRef({ capture, applySketch });
   useEffect(() => { callbacks.current = { capture, applySketch }; }, [capture, applySketch]);
@@ -95,7 +96,6 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
   const [rows, setRows] = useState<SavedSketch[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   async function begin(next: 'save' | 'open' | 'copy') {
     setAnchor(null); if (!canSave) return; setError(''); setNotice(''); if (next === 'save' && active) { setBusy(true); try { const row = await sketchRequest('/' + active.id, 'PATCH', { document: capture() }); setSaved(row); identifySketch(row); setNotice('Sketch saved.'); } catch (e) { setNotice((e as Error).message); } finally { setBusy(false); } return; }
     setMode(next === 'copy' ? 'save' : next);
