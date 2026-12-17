@@ -18,7 +18,7 @@ export function ResidentVoices() {
   }, [router]);
   return <Box>
     <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>Live voice extraction from the Pi. Streams become ready as analysis fills its observation window. Start audio for a device, or enable MIDI and select a local output.</Typography>
-    <div ref={root} className={styles.surface} aria-label="Resident voices controls" />
+    <div data-presentation-output ref={root} className={styles.surface} aria-label="Resident voices controls" />
     <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>Notes controls affect both browser audio and MIDI notes. Beat CC can be routed per stream, per device, or across all devices; width and center controls appear when a CC route sends. Panic stops MIDI output. Leaving this page releases its audio and MIDI ports.</Typography>
   </Box>;
 }
