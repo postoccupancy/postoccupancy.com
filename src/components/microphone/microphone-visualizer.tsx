@@ -40,7 +40,7 @@ export function MicrophoneVisualizer() {
       <Stack direction="row" spacing={1} useFlexGap sx={{ p: 1.5, flexWrap: 'wrap' }}>
         {views.map((name, index) => <Button key={name} size="small" aria-pressed={view === index} onClick={() => { setView(index); controls.current?.setView(index); }} sx={{ color: view === index ? '#000' : '#b4bdc4', bgcolor: view === index ? '#fff' : 'transparent', border: 1, borderColor: '#4b5156', '&:hover': { bgcolor: view === index ? '#ddd' : '#222' } }}>{name}</Button>)}
       </Stack>
-      <Box data-mic="canvas" sx={{ width: '100%', height: 'clamp(280px, 60dvh, 640px)', '& canvas': { display: 'block', maxWidth: '100%' } }} />
+      <Box data-presentation-output data-mic="canvas" sx={{ width: '100%', height: 'clamp(280px, 60dvh, 640px)', '& canvas': { display: 'block', maxWidth: '100%' } }} />
       <Box aria-label="Microphone analysis" aria-live="off" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 2, p: 2, borderTop: '1px solid #26313a', fontVariantNumeric: 'tabular-nums' }}>
         {['rms', 'peak', 'bass', 'mid', 'high', 'centroid'].map((name) => <Typography key={name} variant="body2" component="div"><Box component="span" sx={{ color: '#9baab5', mr: 1 }}>{name.toUpperCase()}</Box><span data-mic={name}>—</span></Typography>)}
       </Box>
