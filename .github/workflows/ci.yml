@@ -49,6 +49,9 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+      - run: npm run test:e2e -- tests/sketch-ui.spec.ts
+        if: github.event_name == 'push' && github.ref == 'refs/heads/fix/sketch-refresh'
       - name: Upload Playwright diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
