@@ -31,14 +31,14 @@ export function openSavedSketch(row: SavedSketch) {
   sessionStorage.setItem('postoccupancy:open-sketch', JSON.stringify({ ...row, document }));
   location.assign(savedSketchUrl(row));
 }
-export function SketchControls({ capture, copyLink, presentation, label = 'Sketch actions', disabled = false, opened = null, applySketch }: { capture: () => SketchDocument; copyLink: () => Promise<void>; presentation?: { label: string; run: () => void }; label?: string; disabled?: boolean; opened?: SavedSketch | null; applySketch?: (row: SavedSketch) => boolean }) {
+export function SketchControls({ capture, copyLink, presentation, label = 'Sketch actions', disabled = false, opened = null, applySketch, onRestored }: { capture: () => SketchDocument; copyLink: () => Promise<void>; presentation?: { label: string; run: () => void }; label?: string; disabled?: boolean; opened?: SavedSketch | null; applySketch?: (row: SavedSketch) => boolean; onRestored?: () => void }) {
   const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
   const canSave = !isPending && session?.user.emailVerified === true;
   const [notice, setNotice] = useState('');
   const [restored, setRestored] = useState(false);
-  const callbacks = useRef({ capture, applySketch });
-  useEffect(() => { callbacks.current = { capture, applySketch }; }, [capture, applySketch]);
+  const callbacks = useRef({ capture, applySketch, onRestored });
+  useEffect(() => { callbacks.current = { capture, applySketch, onRestored }; }, [capture, applySketch, onRestored]);
   const [saved, setSaved] = useState<SavedSketch | null>(null);
   const candidate = saved ?? opened;
   const active = candidate?.id ? candidate : null;
@@ -72,20 +72,21 @@ export function SketchControls({ capture, copyLink, presentation, label = 'Sketc
           }
         }
       } catch (e) { if (!cancelled) setNotice((e as Error).message); }
-      finally { if (!cancelled) setRestored(true); }
+      finally { if (!cancelled) { setRestored(true); callbacks.current.onRestored?.(); } }
     }
     void restore();
     return () => { cancelled = true; };
     // Restore once per mounted workspace and authenticated identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [disabled, isPending, owner, canSave]);
+  const draftDocument = current ? JSON.stringify({ document: current, updatedAt: active?.updatedAt ?? '' }) : null;
   useEffect(() => {
-    if (!restored || disabled || !current) return;
+    if (!restored || disabled || !draftDocument) return;
     const id = active?.id || null;
     if (new URL(location.href).searchParams.get('savedSketch') !== id) return;
-    try { localStorage.setItem(draftKey(id), JSON.stringify({ document: current, updatedAt: active?.updatedAt ?? '' })); } catch { /* storage unavailable */ }
+    try { localStorage.setItem(draftKey(id), draftDocument); } catch { /* storage unavailable */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restored, disabled, owner, current, active]);
+  }, [restored, disabled, owner, draftDocument, active?.id]);
   const dirty = Boolean(active && current && sketchFingerprint(current) !== sketchFingerprint(parseSketchDocument(active.document)));
   useEffect(() => { if (!dirty) return; const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; }; window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn); }, [dirty]);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
