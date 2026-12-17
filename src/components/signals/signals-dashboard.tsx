@@ -126,7 +126,7 @@ export function SignalsDashboard() {
         </Box>
       </Stack>
       {!channels.length && <Typography color="text.secondary">Waiting for signal channels. Plots appear as data arrives.</Typography>}
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <Box data-presentation-output sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {channels.map((channel) => {
           const name = labels[channel.param] || channel.param.replaceAll('-', ' ');
           const source = nodeLabel(channel.node);
