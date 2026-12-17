@@ -85,13 +85,13 @@ export function RouterDashboard() {
       const href = nodeLink(name);
       const peers = Array.isArray(clients?.allClients) ? clients.allClients : [];
       const peer = peers.find((item) => item?.ip === source);
-      return <Box component="section" aria-label={`Signals from ${name}`} key={source} sx={{ mb: 3 }}>
+      return <Box data-presentation-output component="section" aria-label={`Signals from ${name}`} key={source} sx={{ mb: 3 }}>
         <Typography component="h3" variant="subtitle2" sx={{ mb: 1 }}>
           {href ? <Link component={NextLink} href={href}>{name}</Link> : name}
           {info ? ` · ${source}` : ''}{peer?.os ? ` (${peer.os})` : ''}{peer?.connType ? ` · ${peer.connType}` : ''}{peer?.tabCount > 1 ? ` · ${peer.tabCount} tabs` : ''}{peer?.oscReceive ? ' · OSC :9000' : ''}{source === client?.ip ? ' · this client' : ''}
         </Typography>
         <TableContainer tabIndex={0} aria-label={`${name} signals`}>
-          <Table size="small" sx={{ minWidth: 900 }}><TableHead><TableRow>{['Signal', 'Raw', 'MIDI', 'CH', 'CC', 'Min', 'Max', 'Out', 'View'].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
+          <Table size="small" sx={{ minWidth: 900 }}><TableHead><TableRow>{['Signal', 'Raw', 'MIDI', 'CH', 'CC', 'Min', 'Max', 'Out', 'View'].map((label) => <TableCell data-presentation-hide={['CH','CC','Min','Max','Out','View'].includes(label)?true:undefined} key={label}>{label}</TableCell>)}</TableRow></TableHead>
             <TableBody>{rows.map((row) => {
               const scalar = row.signal.type === 'osc' || row.signal.type === 'json' || row.signal.msgType === 'cc';
               const stale = !connected || model.now - row.receivedAt > 5000;
@@ -99,9 +99,9 @@ export function RouterDashboard() {
                 <TableCell component="th" scope="row" sx={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis' }} title={row.key}>{row.key}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap', color: stale ? 'text.secondary' : 'text.primary' }}>{rawValue(row)}{stale && row.signal.type !== 'audio' ? ' · stale' : ''}</TableCell>
                 <TableCell>{scalar ? Math.round(normalized(row) * 127) : '—'}</TableCell>
-                {(['channel', 'cc', 'min', 'max'] as const).map((field) => <TableCell key={field}><AssignmentInput row={row} field={field} model={model} /></TableCell>)}
-                <TableCell><Toggle label={`${row.key} output`} enabled={row.signal.type === 'audio' ? !!row.signal.enabled : row.out} disabled={row.signal.type === 'audio' && !connected} onClick={() => model.toggleOut(row)} /></TableCell>
-                <TableCell><Link component={NextLink} href={`/interfaces/spectral-visualizer?device=${encodeURIComponent(row.key)}`} aria-label={`View ${row.key}`}>{row.signal.type === 'audio' ? 'Audio' : 'Open'}</Link></TableCell>
+                {(['channel', 'cc', 'min', 'max'] as const).map((field) => <TableCell data-presentation-hide key={field}><AssignmentInput row={row} field={field} model={model} /></TableCell>)}
+                <TableCell data-presentation-hide><Toggle label={`${row.key} output`} enabled={row.signal.type === 'audio' ? !!row.signal.enabled : row.out} disabled={row.signal.type === 'audio' && !connected} onClick={() => model.toggleOut(row)} /></TableCell>
+                <TableCell data-presentation-hide><Link component={NextLink} href={`/interfaces/spectral-visualizer?device=${encodeURIComponent(row.key)}`} aria-label={`View ${row.key}`}>{row.signal.type === 'audio' ? 'Audio' : 'Open'}</Link></TableCell>
               </TableRow>;
             })}</TableBody>
           </Table>
