@@ -30,7 +30,7 @@ test('all named routes render their title, breadcrumbs, and selected navigation'
       item.href === entry.href || item.children?.some((child) => child.href === entry.href)
     ));
     if (entry.href.startsWith('/lab/dsp-for-artists/')) {
-      await expect(breadcrumb).toContainText('Lab/DSP for Artists/Lesson ');
+      await expect(breadcrumb).toHaveText(`Lab/DSP for Artists/${entry.title}`);
       await expect(breadcrumb.locator('.MuiBreadcrumbs-separator')).toHaveCount(2);
       await expect(breadcrumb).toContainText(entry.title);
     } else {
