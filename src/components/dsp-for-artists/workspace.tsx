@@ -94,6 +94,7 @@ function Controls({slug,calibration}:{slug:LessonSlug;calibration:number|null}){
    <FormControlLabel control={<Checkbox size="small" checked={parameters.waveformInSketch} onChange={(_,checked)=>setParameter('waveformInSketch',checked)}/>} label="Show in sketch"/>
    <FormControlLabel control={<Checkbox size="small" checked={parameters.waveformInPresentation} onChange={(_,checked)=>setParameter('waveformInPresentation',checked)}/>} label="Show in presentation"/>
    <Inline label="Update interval (ms)" value={parameters.waveformInterval} min={waveformIntervalRange.min} max={waveformIntervalRange.max} step={.01} onChange={value=>setParameter('waveformInterval',value)}/>
+   {parameters.waveformInterval<=1000/60&&<Typography variant="caption" color="text.secondary">Display synchronized</Typography>}
    <Dropdown label="Align to oscillator" value={parameters.oscillators.some(source=>source.source!=='mic'&&source.id===parameters.waveformAlignment)?parameters.waveformAlignment:''} options={[['None',''],...parameters.oscillators.flatMap((source,index)=>source.source==='mic'?[]:[[`Oscillator ${index+1}`,source.id] as [string,string]])]} onChange={value=>setParameter('waveformAlignment',value)}/>
  </Section>
  <Section title="Scale" testId="scale"><Box sx={{display:'grid',gap:1}}>

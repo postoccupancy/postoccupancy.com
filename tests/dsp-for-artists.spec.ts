@@ -754,3 +754,10 @@ test('DSP waveform timing experiments preserve the field and expose separate cou
   else expect(Number(await canvas.getAttribute('data-waveform-count'))).toBe(start);
  }
 });
+
+
+test('DSP defaults to display-synchronized waveform timing without changing explicit slower intervals',()=>{
+ expect(baseParameters.waveformInterval).toBe(16);
+ expect({...baseParameters,...decodeSketch(encodeSketch({...baseParameters,waveformInterval:50}))}.waveformInterval).toBe(50);
+ expect({...baseParameters,...decodeSketch(encodeSketch(baseParameters))}.waveformInterval).toBe(16);
+});
