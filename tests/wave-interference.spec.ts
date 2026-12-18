@@ -160,3 +160,46 @@ test.describe('GPU B&W Edge',()=>{
   }),{timeout:15000}).toBe(true);
  });
 });
+
+
+test('gradual onset preserves contrast ramp through exposure and edge display mapping', async () => {
+  const {onsetGain, exposedOnsetAmplitude, onsetEdgeTone, onsetDomainColor} = await import('../src/lib/wave-onset');
+  for (const age of [0,.1,.5,1]) {
+    const gain = onsetGain(age);
+    expect(exposedOnsetAmplitude(gain*.8,gain,.6)).toBeCloseTo(gain);
+    expect(onsetEdgeTone(0,gain)).toBeCloseTo(1-gain);
+  }
+  expect(onsetDomainColor(0xff4938,0)).toBe(0x050919);
+  expect(onsetDomainColor(0xff4938,1)).toBe(0xff4938);
+  expect(onsetDomainColor(0xff4938,.5) >> 16).toBe(130);
+});
+
+
+test('synthetic B&W Edge actually fades the leading wave rather than only toggling state', async ({page}) => {
+  await installMocks(page);
+  await page.routeWebSocket('wss://rf.postoccupancy.com', () => {});
+  await page.goto('/instruments/wave-interference/diagnostics?renderer=cpu&frames=60');
+  const canvas=page.getByLabel('Synthetic wave visualization');
+  await page.getByLabel('Frequency',{exact:true}).selectOption('4000');
+  await page.getByLabel('Wavefront lookup',{exact:true}).selectOption('precise');
+  await page.getByLabel('Blend',{exact:true}).selectOption('edge');
+  const measure=async()=>{
+    await expect.poll(async()=>Number(await canvas.getAttribute('data-plane-simulation-seconds'))).toBeGreaterThan(2);
+    return canvas.evaluate(node=>{
+      const c=node as HTMLCanvasElement, side=Math.min(c.width,c.height), radius=Number(c.dataset.planeSimulationSeconds)*24;
+      const pixels=c.getContext('2d')!.getImageData(0,0,c.width,c.height).data;
+      let min=255;
+      for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
+        const d=Math.hypot(x+.5-c.width/2,y+.5-c.height/2)*360/side;
+        if(d>=radius-9&&d<=radius-2)min=Math.min(min,pixels[(y*c.width+x)*4]);
+      }
+      return min;
+    });
+  };
+  const abrupt=await measure();
+  await page.getByLabel('Test',{exact:true}).selectOption('ramp');
+  await expect(canvas).toHaveAttribute('data-smooth-onset','true');
+  const gradual=await measure();
+  expect(abrupt).toBeLessThan(60);
+  expect(gradual).toBeGreaterThan(abrupt+80);
+});

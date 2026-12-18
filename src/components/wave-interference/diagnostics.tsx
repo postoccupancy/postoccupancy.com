@@ -19,6 +19,7 @@ const rampDuration = 1;
 export function WaveDiagnostics() {
   const [mode, setMode] = useState<Mode>('abrupt');
   const [frequency, setFrequency] = useState(440);
+  const [blend, setBlend] = useState<WaveState['blend']>('screen');
   const [frontMode, setFrontMode] = useState<WaveFrontMode>('baseline');
   const [rampSeconds, setRampSeconds] = useState(rampDuration);
   const [restart, setRestart] = useState(0);
@@ -27,11 +28,11 @@ export function WaveDiagnostics() {
 
   useEffect(() => {
     const canvas = canvasRef.current!;
-    const renderer = new WaveInterferenceRenderer(canvas, state, frontMode);
+    const renderer = new WaveInterferenceRenderer(canvas, {...state, blend, smoothOnset: mode === 'ramp'}, frontMode, rampSeconds);
     const source = {
       ...oscillator('diagnostic-1', frequency),
       sourceVoiceKey: 'diagnostic:1', sourceConfidence: 1,
-      sourceAmplitude: mode === 'ramp' ? 0 : .18,
+      sourceAmplitude: .18,
     };
     renderer.setEnvironmentalSources([source], 1);
     // At 24 virtual units/s the 255-unit maximum radial travel is under 11s.
@@ -44,16 +45,8 @@ export function WaveDiagnostics() {
     const observer = new ResizeObserver(measure);
     observer.observe(canvas);
     let animation = 0, start: number | undefined, lastStatus = -Infinity;
-    let amplitude = source.sourceAmplitude;
     const draw = (now: number) => {
       start ??= now;
-      if (mode === 'ramp') {
-        const next = .18 * Math.min(1, (now - start) / (rampSeconds * 1000));
-        if (next !== amplitude) {
-          amplitude = next;
-          renderer.setEnvironmentalSources([{ ...source, sourceAmplitude: amplitude }], 1);
-        }
-      }
       renderer.render(now);
       if (now - lastStatus >= 250 && statusRef.current) {
         statusRef.current.textContent = [
@@ -73,7 +66,7 @@ export function WaveDiagnostics() {
       observer.disconnect();
       renderer.destroy();
     };
-  }, [mode, frequency, frontMode, rampSeconds, restart]);
+  }, [mode, frequency, frontMode, rampSeconds, restart, blend]);
 
   function selectResolution(resolution: number) {
     const url = new URL(window.location.href);
@@ -96,6 +89,14 @@ export function WaveDiagnostics() {
               <option value="continuous">A — Continuous wave (prefilled)</option>
               <option value="abrupt">B — Abrupt onset</option>
               <option value="ramp">C — Gradual amplitude ramp</option>
+            </select>
+          </label>
+          <label>Blend{' '}
+            <select value={blend} onChange={event => setBlend(event.target.value as WaveState['blend'])}>
+              <option value="screen">Screen</option>
+              <option value="multiply">Multiply</option>
+              <option value="edge">B&amp;W Edge</option>
+              <option value="colorEdge">Color Domains</option>
             </select>
           </label>
           <label>Frequency{' '}
@@ -126,7 +127,7 @@ export function WaveDiagnostics() {
         </Typography>
       </Box>
       <Box sx={{ flex: 1, minHeight: 0, bgcolor: '#050919' }}>
-        <canvas key={`${mode}:${frequency}:${frontMode}:${rampSeconds}:${restart}`} ref={canvasRef} aria-label="Synthetic wave visualization"
+        <canvas key={`${mode}:${frequency}:${frontMode}:${rampSeconds}:${restart}:${blend}`} ref={canvasRef} aria-label="Synthetic wave visualization"
           style={{ display: 'block', width: '100%', height: '100%' }} />
       </Box>
     </Box>

@@ -2,7 +2,7 @@ import { cpuPlaneResolution } from '../plane-resolution';
 import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond } from './pressure-motion';
 import { emissionFrequencyColor, PressureDomains, zeroCrossingCoverage } from './pressure-domains';
 import { PressureHistory, emissionAmplitude } from './pressure-history';
-import { onsetGain, visualOnsetSeconds } from '../wave-onset';
+import { onsetGain, visualOnsetSeconds, onsetEdgeTone, onsetDomainColor } from '../wave-onset';
 import { modelOscillatorPower, spectrumPowerToDb } from './modeled-spectrum';
 import { relativeSpectrum } from '../relative-spectrum';
 import {activeMicSlots, micSettings, type BandFilter, type DspOscillator, type DspParameters} from './course';
@@ -160,6 +160,7 @@ function usesDefaultPressureMotion(parameters: DspParameters) {
 
 class MicHistory {
   private samples: Float32Array;
+  private initialAttack: Float32Array;
   write = 0;
   oldest = 0;
   playhead = 0;
@@ -168,6 +169,7 @@ class MicHistory {
 
   constructor(readonly rate:number) {
     this.samples = new Float32Array(Math.round(rate*8));
+    this.initialAttack = new Float32Array(Math.ceil(rate*visualOnsetSeconds));
   }
 
   append(block:Float32Array, dt:number, smoothOnset=false) {
@@ -175,7 +177,9 @@ class MicHistory {
     for (const sample of block) {
       energy += sample*sample;
       peak = Math.max(peak,Math.abs(sample));
-      this.samples[this.write % this.samples.length] = sample * (smoothOnset ? onsetGain(this.write / this.rate) : 1);
+      const gain = smoothOnset ? onsetGain(this.write / this.rate) : 1;
+      if (this.write < this.initialAttack.length) this.initialAttack[this.write] = gain;
+      this.samples[this.write % this.samples.length] = sample * gain;
       this.write++;
     }
     this.oldest = Math.max(0,this.write-this.samples.length);
@@ -188,6 +192,14 @@ class MicHistory {
     this.reference += (target-this.reference)*(1-Math.exp(-dt/tau));
   }
 
+  attackAt(offset:number) {
+    const position = this.playhead+offset*this.rate, left = Math.floor(position);
+    if (left<this.oldest || left+1>=this.write) return 0;
+    if (left>=this.initialAttack.length) return 1;
+    const a = this.initialAttack[left], b = this.initialAttack[left+1] ?? 1;
+    return a+(b-a)*(position-left);
+  }
+
   at(offset:number) {
     const position = this.playhead+offset*this.rate, left = Math.floor(position);
     if (left<this.oldest || left+1>=this.write) return 0;
@@ -196,7 +208,7 @@ class MicHistory {
   }
 }
 
-export function renderZeroCrossing(pixels: Uint8ClampedArray, pressure: Float64Array, size: number) {
+export function renderZeroCrossing(pixels: Uint8ClampedArray, pressure: Float64Array, size: number, attack?: Float32Array) {
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const index = y * size + x;
@@ -206,7 +218,7 @@ export function renderZeroCrossing(pixels: Uint8ClampedArray, pressure: Float64A
       const bottom = pressure[Math.min(size-1,y+1) * size + x];
       // Match Wave Interference's local gradient and smoothstep transition.
       const gradient = (Math.abs(right-left) + Math.abs(bottom-top)) * .35;
-      const tone = Math.round(255 * zeroCrossingCoverage(pressure[index],gradient));
+      const tone = Math.round(255 * onsetEdgeTone(zeroCrossingCoverage(pressure[index],gradient),attack?.[index]??1));
       const offset = index * 4;
       pixels[offset] = pixels[offset+1] = pixels[offset+2] = tone;
     }
@@ -244,6 +256,7 @@ class PlaneState {
   private pressureGeometryKey = '';
   private pressureTravel: {seconds: Float64Array; maximum: number}[] = [];
   private edgePressure: Float64Array | undefined;
+  private edgeAttack: Float32Array | undefined;
   private canvas=document.createElement('canvas');
   private context:CanvasRenderingContext2D;
   private mixedPressure = new Float64Array(0);
@@ -293,8 +306,13 @@ class PlaneState {
     if(!this.imageData)this.imageData=ctx.createImageData(size,size);const pixels=this.imageData.data,screen=parameters.rgbBlend==='screen'&&(parameters.pressureLayerColor==='mono'||parameters.palette!=='mono'),pulse=this.pulseEnvelope*parameters.rmsPulseDepth,colorPulse=parameters.rmsLuminosity?this.pulseEnvelope*parameters.colorPulseDepth:0,gain=Math.pow(10,parameters.exposure/40),states=sources.map((source,index)=>({source,color:parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette),geometry:this.geometry(source,parameters),amplitude:this.sourceAmplitude(source)})),samples=new Float32Array(states.length);let minimum=Infinity,maximum=-Infinity;
     const zeroCrossing = !sliceOnly && parameters.pressureComposition === 'combined' &&
       parameters.pressureLayerColor === 'mono' && parameters.pressureTone === 'zero-crossing';
-    if (zeroCrossing && this.edgePressure?.length !== size * size) this.edgePressure = new Float64Array(size * size);
+    if (zeroCrossing && this.edgePressure?.length !== size * size) {
+      this.edgePressure = new Float64Array(size * size);
+      this.edgeAttack = new Float32Array(size * size);
+    }
     const edgePressure = zeroCrossing ? this.edgePressure : undefined;
+    const edgeAttack = zeroCrossing ? this.edgeAttack : undefined;
+    const sampledAttacks = zeroCrossing ? new Float32Array(states.length) : undefined;
     const historical = parameters.pressurePropagation === 'historical';
     const dominant = parameters.pressureComposition === 'domains';
     const domainFrame = dominant && !sliceOnly;
@@ -320,7 +338,7 @@ class PlaneState {
         staticColors, domainScores, domainPhases, pixelColors)
       : null;
     const samplers = sliceOnly || domainSamplers ? null : this.preparePressureSamplers(states, historical,
-      combined, sampleMixedPressure, frequencyColor, staticColors, currentFrequencyColors, pixelColors);
+      combined, sampleMixedPressure, frequencyColor, staticColors, currentFrequencyColors, pixelColors, sampledAttacks);
     const useSeparatedColors = parameters.pressureComposition === 'separated' && showSourceColors;
     const sourceColorStops = useSeparatedColors && !frequencyColor ? states.map(({color}) => [
       color.map(value => value * .15),
@@ -385,7 +403,7 @@ class PlaneState {
         this.domains.choose(pixel,domainScores,pixelColors,domainPhases,parameters.pressureDomainPersistence/100);
         continue;
       }
-    if(edgePressure){edgePressure[pixel]=sum;pixels[offset+3]=255;continue;}if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:sampledColors?frequencyTint(samples,sampledColors,normalized):colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
+    if(edgePressure){edgePressure[pixel]=sum;if(edgeAttack&&sampledAttacks){let attack=0;for(const value of sampledAttacks)attack=Math.max(attack,value);edgeAttack[pixel]=attack;}pixels[offset+3]=255;continue;}if(parameters.pressureComposition==='combined'){let normalized=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')normalized=Math.sign(normalized)*(1-Math.pow(1-Math.abs(normalized),1+pulse));else if(parameters.rmsPulse==='opacity')normalized=clamp(normalized*(1+pulse),-1,1);const grayscale=127.5+127.5*normalized,color=parameters.pressureLayerColor==='mono'?[grayscale,grayscale,grayscale]:sampledColors?frequencyTint(samples,sampledColors,normalized):colorAt(spectralStops,.5+.5*normalized);pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];
       }else if(parameters.pressureComposition==='organic'){let signed=clamp(sum*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);const strength=clamp(Math.max(0,signed)*(1+colorPulse));let weight=0,red=0,green=0,blue=0;for(let layerIndex=0;layerIndex<states.length;layerIndex++){const contribution=Math.max(0,samples[layerIndex]*gain),color=sampledColors?.[layerIndex]??states[layerIndex].color;weight+=contribution;red+=color[0]*contribution;green+=color[1]*contribution;blue+=color[2]*contribution;}const color=weight>0?[red/weight,green/weight,blue/weight]:[0,0,0];if(screen){pixels[offset]=strength*color[0];pixels[offset+1]=strength*color[1];pixels[offset+2]=strength*color[2];}else{pixels[offset]=255-strength*(255-color[0]);pixels[offset+1]=255-strength*(255-color[1]);pixels[offset+2]=255-strength*(255-color[2]);}
       } else if (useSeparatedColors) {
         let red = screenSeparatedColors ? 0 : 255;
@@ -430,7 +448,7 @@ class PlaneState {
       }else{const color=parameters.rgbBlend==='screen'?[0,0,0]:[255,255,255];for(let layerIndex=0;layerIndex<states.length;layerIndex++){const state=states[layerIndex];let signed=clamp(samples[layerIndex]*gain,-1,1);if(parameters.rmsPulse==='thickness')signed=Math.sign(signed)*(1-Math.pow(1-Math.abs(signed),1+pulse));else if(parameters.rmsPulse==='opacity')signed=clamp(signed*(1+pulse),-1,1);if(colorPulse)signed=clamp(signed*(1+colorPulse),-1,1);compositeSeparatedPressureColor(color,separatedPressureColor(signed,state.color,parameters.pressureLayerColor==='mono'),parameters.rgbBlend);}pixels[offset]=color[0];pixels[offset+1]=color[1];pixels[offset+2]=color[2];}pixels[offset+3]=255;}
     if (sliceOnly) return this.canvas;
     if (domainFrame) this.domains.render(pixels,parameters.pressureDomainCleanup,parameters.pressureDomainSoftening/100,parameters.pressureTone==='zero-crossing');
-    if (edgePressure) renderZeroCrossing(pixels,edgePressure,size);
+    if (edgePressure) renderZeroCrossing(pixels,edgePressure,size,edgeAttack);
     this.compositeRange=states.length?[minimum,maximum]:[0,0];ctx.putImageData(this.imageData,0,0);return this.canvas;}
 
   diagnostics(){
@@ -614,16 +632,16 @@ class PlaneState {
     return states.map(({source,amplitude},index) => {
       const {seconds,maximum} = this.pressureTravel[index];
       const fallbackColor = currentColors[index] ?? staticColors[index];
-      const write = (value:number,level:number,color:number) => {
+      const write = (value:number,level:number,color:number,attack=1) => {
         const phase = level > 0 ? clamp(value/level,-1,1) : 0;
         scores[index] = level * (.7 + .3*Math.abs(phase));
         phases[index] = phase;
-        colors[index] = color;
+        colors[index] = onsetDomainColor(color,attack);
         return value;
       };
       if (source.kind === 'microphone') {
         const level = (source.history?.amplitude ?? 0)*source.influence;
-        return (pixel:number) => write(this.sourceSignalAt(source,elapsed-seconds[pixel]),level,fallbackColor);
+        return (pixel:number) => {const time=elapsed-seconds[pixel],attack=source.history?.attackAt(time-elapsed)??0;return write(this.sourceSignalAt(source,time),level*attack,fallbackColor,attack);};
       }
       const {oscillator} = source;
       const alignment = source.alignmentOffset ?? 0;
@@ -633,7 +651,7 @@ class PlaneState {
           const time = elapsed-seconds[pixel];
           const sampleTime = delayScale === 1 ? time : elapsed+(time-elapsed)*delayScale;
           const value = amplitude*oscillatorPressure(oscillator.waveform,oscillator.frequency,sampleTime-alignment,phase);
-          return write(value,amplitude,fallbackColor);
+          return write(value,amplitude,fallbackColor,source.onsetGain??1);
         };
       }
       const history = this.emissions.get(this.emissionKey(source))?.history;
@@ -663,7 +681,7 @@ class PlaneState {
         if (!level) return write(0,0,color);
         const value = level*oscillatorPressure(emission.waveform,emission.frequency,
           emissionTime-emission.time-alignment,emission.phase);
-        return write(value,level,color);
+        return write(value,level,color,onsetGain(emissionTime-emission.onsetTime,emission.onsetDuration));
       };
     });
   }
@@ -677,6 +695,7 @@ class PlaneState {
     staticColors: number[],
     currentFrequencyColors: (number | undefined)[],
     colors: Uint32Array | null,
+    attacks?: Float32Array,
   ) {
     const elapsed = this.elapsed;
     const delayScale = this.delayScale;
@@ -702,7 +721,12 @@ class PlaneState {
         const {waveform, frequency} = source.oscillator;
         return amplitude * oscillatorPressure(waveform, frequency, sampleTime - alignment, currentPhase);
       };
-      return {source, seconds, emissionAt, sampleHistorical, sampleCurrent};
+      const attackAt = (time: number, emissionTime: number, emission: Emission) => {
+        if (source.kind === 'microphone') return source.history?.attackAt(time-elapsed)??0;
+        if (!historical) return amplitude>0 ? source.onsetGain??1 : 0;
+        return emission?.amplitude ? onsetGain(emissionTime-emission.onsetTime,emission.onsetDuration) : 0;
+      };
+      return {source, seconds, emissionAt, sampleHistorical, sampleCurrent, attackAt};
     });
 
     const mixCurrent = sampleMixedPressure ?? ((time: number) => {
@@ -711,6 +735,9 @@ class PlaneState {
       return mixed;
     });
 
+    const currentOscillatorAttack = attacks && !historical && combined
+      ? Math.max(0,...layers.filter(layer=>layer.source.kind==='oscillator').map(layer=>layer.attackAt(elapsed,elapsed,undefined))) : 0;
+    const currentMicLayers = attacks && !historical && combined ? layers.filter(layer=>layer.source.kind==='microphone') : [];
     return layers.map((layer, index) => {
       const fallbackColor = currentFrequencyColors[index] ?? staticColors[index];
       const colorCache = new Map<number, number>();
@@ -734,7 +761,16 @@ class PlaneState {
       if (!historical) {
         if (colors) colors[index] = fallbackColor;
         const evaluate = combined ? mixCurrent : layer.sampleCurrent;
-        return (pixel: number) => evaluate(elapsed - layer.seconds[pixel]);
+        return (pixel: number) => {
+          const time = elapsed - layer.seconds[pixel];
+          if (attacks) {
+            let attack=0;
+            if (combined) {attack=currentOscillatorAttack;for (const entry of currentMicLayers) attack=Math.max(attack,entry.attackAt(time,time,undefined));}
+            else attack=layer.attackAt(time,time,undefined);
+            attacks[index]=attack;
+          }
+          return evaluate(time);
+        };
       }
 
       const oscillator = layer.source.kind === 'oscillator';
@@ -746,15 +782,18 @@ class PlaneState {
         const emission = layer.emissionAt(delay, emissionTime);
         if (!combined) {
           const value = layer.sampleHistorical(time, emissionTime, emission);
+          if(attacks) attacks[index]=layer.attackAt(time,emissionTime,emission);
           return write(value, emission);
         }
-        if (oscillator && !emission?.amplitude) return write(0, emission);
-        let mixed = 0;
+        if (oscillator && !emission?.amplitude) {if(attacks)attacks[index]=0;return write(0, emission);}
+        let mixed = 0, attack=0;
         for (let other = 0; other < layers.length; other++) {
           const entry = layers[other];
-          mixed += entry.sampleHistorical(time, emissionTime,
-            other === index ? emission : entry.emissionAt(delay, emissionTime));
+          const emitted=other === index ? emission : entry.emissionAt(delay, emissionTime);
+          mixed += entry.sampleHistorical(time, emissionTime, emitted);
+          if(attacks) attack=Math.max(attack,entry.attackAt(time,emissionTime,emitted));
         }
+        if(attacks)attacks[index]=attack;
         return write(mixed, emission);
       };
     });
