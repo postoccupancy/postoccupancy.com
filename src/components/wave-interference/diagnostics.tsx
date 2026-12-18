@@ -1,0 +1,119 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Typography from '@mui/material/Typography';
+import { oscillator } from '@/lib/dsp-for-artists/course';
+import { WaveInterferenceRenderer } from '@/lib/wave-interference/renderer';
+import { waveDefaults, type WaveState } from '@/lib/wave-interference/state';
+
+type Mode = 'continuous' | 'abrupt' | 'ramp';
+const state: WaveState = {
+  ...waveDefaults, visualization: 'plane', geometry: 'rings', arrangement: 'line',
+  layers: 1, xSpacing: 0, ySpacing: 0, rmsLuminosity: false, exposure: 25, blend: 'screen',
+};
+const resolutions = [360, 540, 720, 1080, 1440, 2160];
+const rampDuration = 1;
+
+export function WaveDiagnostics() {
+  const [mode, setMode] = useState<Mode>('abrupt');
+  const [frequency, setFrequency] = useState(440);
+  const [restart, setRestart] = useState(0);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const statusRef = useRef<HTMLOutputElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current!;
+    const renderer = new WaveInterferenceRenderer(canvas, state);
+    const source = {
+      ...oscillator('diagnostic-1', frequency),
+      sourceVoiceKey: 'diagnostic:1', sourceConfidence: 1,
+      sourceAmplitude: mode === 'ramp' ? 0 : .18,
+    };
+    renderer.setEnvironmentalSources([source], 1);
+    // At 24 virtual units/s the 255-unit maximum radial travel is under 11s.
+    if (mode === 'continuous') renderer.primeConstantHistory(15);
+    const measure = () => {
+      const rect = canvas.getBoundingClientRect();
+      renderer.resize(rect.width, rect.height, devicePixelRatio || 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    let animation = 0, start: number | undefined, lastStatus = -Infinity;
+    let amplitude = source.sourceAmplitude;
+    const draw = (now: number) => {
+      start ??= now;
+      if (mode === 'ramp') {
+        const next = .18 * Math.min(1, (now - start) / (rampDuration * 1000));
+        if (next !== amplitude) {
+          amplitude = next;
+          renderer.setEnvironmentalSources([{ ...source, sourceAmplitude: amplitude }], 1);
+        }
+      }
+      renderer.render(now);
+      if (now - lastStatus >= 250 && statusRef.current) {
+        statusRef.current.textContent = [
+          canvas.dataset.planeBackend ?? 'Starting',
+          canvas.dataset.planeGeometryBackend,
+          canvas.dataset.internalRaster,
+          `${((now - start) / 1000).toFixed(1)} s since restart`,
+        ].filter(Boolean).join(' · ');
+        lastStatus = now;
+      }
+      animation = requestAnimationFrame(draw);
+    };
+    animation = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(animation);
+      observer.disconnect();
+      renderer.destroy();
+    };
+  }, [mode, frequency, restart]);
+
+  function selectResolution(resolution: number) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('renderer', 'webgl');
+    url.searchParams.set('geometry', 'shader');
+    url.searchParams.set('resolution', String(resolution));
+    url.searchParams.set('frames', '60');
+    window.history.replaceState(window.history.state, '', url);
+    setRestart(value => value + 1);
+  }
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+      <Box sx={{ px: 2, py: 1.5, display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <Typography variant="h6">Synthetic wave diagnostics</Typography>
+        <Typography variant="body2">One fixed-frequency source. No audio capture, audio output, or live signal input.</Typography>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
+          <label>Test{' '}
+            <select value={mode} onChange={event => setMode(event.target.value as Mode)}>
+              <option value="continuous">A — Continuous wave (prefilled)</option>
+              <option value="abrupt">B — Abrupt onset</option>
+              <option value="ramp">C — 1-second amplitude ramp</option>
+            </select>
+          </label>
+          <label>Frequency{' '}
+            <select value={frequency} onChange={event => setFrequency(Number(event.target.value))}>
+              {[110, 440, 1500, 4000].map(hz => <option key={hz} value={hz}>{hz} Hz</option>)}
+            </select>
+          </label>
+          <Button variant="contained" onClick={() => setRestart(value => value + 1)}>Restart wave</Button>
+        </Box>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: .5 }}>
+          <Typography variant="body2">GPU raster:</Typography>
+          {resolutions.map(size => <Button key={size} size="small" onClick={() => selectResolution(size)}>{size}px</Button>)}
+        </Box>
+        <Typography variant="body2" component="div">
+          <output ref={statusRef} data-testid="diagnostic-status" aria-live="off">Starting renderer</output>
+        </Typography>
+      </Box>
+      <Box sx={{ flex: 1, minHeight: 0, bgcolor: '#050919' }}>
+        <canvas key={`${mode}:${frequency}:${restart}`} ref={canvasRef} aria-label="Synthetic wave visualization"
+          style={{ display: 'block', width: '100%', height: '100%' }} />
+      </Box>
+    </Box>
+  );
+}
