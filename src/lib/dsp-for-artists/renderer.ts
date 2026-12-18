@@ -1,6 +1,7 @@
 import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond } from './pressure-motion';
 import { emissionFrequencyColor, PressureDomains, zeroCrossingCoverage } from './pressure-domains';
-import { PressureHistory } from './pressure-history';
+import { PressureHistory, emissionAmplitude } from './pressure-history';
+import { onsetGain, visualOnsetSeconds } from '../wave-onset';
 import { modelOscillatorPower, spectrumPowerToDb } from './modeled-spectrum';
 import { relativeSpectrum } from '../relative-spectrum';
 import {activeMicSlots, micSettings, type BandFilter, type DspOscillator, type DspParameters} from './course';
@@ -106,7 +107,7 @@ const PLANE_SPATIAL_SCALE_METERS=referenceFieldMeters;
 const PLANE_PLAYBACK_RATE=pressureClockRate;
 const PRESSURE_RASTER_LIMIT = 360;
 const VIRTUAL_LISTENER={x:.25,y:.15};
-type PhysicalSource=({kind:'oscillator';oscillator:DspOscillator; emittedHz:number; alignmentOffset?: number}|{kind:'microphone';id:string;influence:number;history?:MicHistory})&{direction:number;index:number;count:number};
+type PhysicalSource=({kind:'oscillator';oscillator:DspOscillator; emittedHz:number; alignmentOffset?: number; onsetGain?: number}|{kind:'microphone';id:string;influence:number;history?:MicHistory})&{direction:number;index:number;count:number};
 
 export function layerDirectionDegrees(sourceDirection:number,index:number,count:number,parameters:Pick<DspParameters,'layerLayout'|'layerRotation'|'angleStep'|'angleOffset'>){if(parameters.layerLayout==='line')return sourceDirection+parameters.angleOffset;const direction=parameters.layerRotation==='even'?index*360/Math.max(1,count):parameters.layerRotation==='fixed'?index*parameters.angleStep:0;return direction+parameters.angleOffset;}
 export function layerOrigin(index:number,count:number,parameters:Pick<DspParameters,'layerLayout'|'layoutRadius'|'xSpacing'|'ySpacing'|'layerRotation'|'angleStep'|'angleOffset'>){if(parameters.layerLayout==='circle'){const angle=layerDirectionDegrees(0,index,count,parameters)*Math.PI/180;return{x:parameters.layoutRadius*Math.cos(angle),y:parameters.layoutRadius*Math.sin(angle)};}const offset=index-(count-1)/2;return{x:offset*parameters.xSpacing,y:offset*parameters.ySpacing};}
@@ -168,12 +169,13 @@ class MicHistory {
     this.samples = new Float32Array(Math.round(rate*8));
   }
 
-  append(block:Float32Array, dt:number) {
+  append(block:Float32Array, dt:number, smoothOnset=false) {
     let energy = 0, peak = 0;
     for (const sample of block) {
       energy += sample*sample;
       peak = Math.max(peak,Math.abs(sample));
-      this.samples[this.write++ % this.samples.length] = sample;
+      this.samples[this.write % this.samples.length] = sample * (smoothOnset ? onsetGain(this.write / this.rate) : 1);
+      this.write++;
     }
     this.oldest = Math.max(0,this.write-this.samples.length);
     this.playhead = this.write-2;
@@ -228,6 +230,7 @@ class PlaneState {
   pressureSlice = new Float64Array(0);
   pressureLayerSlices: {values: Float32Array; color: string}[] = [];
   private motionKey = '';
+  private activeOnsets = new Map<string, number>();
   private delayScale = 1;
   private emissions = new Map<string, {source: OscillatorSource; history: PressureHistory; stoppedAt?: number}>();
   private size=540;
@@ -249,7 +252,7 @@ class PlaneState {
   constructor(){this.canvas.width=this.size;this.canvas.height=this.size;this.context=this.canvas.getContext('2d',{alpha:false})!;}
   resize(size:number, fieldMeters=referenceFieldMeters){this.fieldMeters=fieldMeters;if(size===this.size)return;this.size=size;this.canvas.width=size;this.canvas.height=size;this.context=this.canvas.getContext('2d',{alpha:false})!;this.imageData=null;}
 
-  push(frame:DspAnalysisFrame,parameters:DspParameters){const seconds=this.previous?Math.max(0,(frame.timestamp-this.previous)/1000):.05;const dt=Math.min(.1,Math.max(.001,seconds));this.previous=frame.timestamp;this.elapsed+=seconds*PLANE_PLAYBACK_RATE;this.updateMotion(parameters);this.recordEmissions(parameters);const target=clamp(frame.rms/.075),tau=target>this.pulseEnvelope?.045:.3;this.pulseEnvelope+=(target-this.pulseEnvelope)*(1-Math.exp(-dt/tau));
+  push(frame:DspAnalysisFrame,parameters:DspParameters){const seconds=this.previous?Math.max(0,(frame.timestamp-this.previous)/1000):.05;const dt=Math.min(.1,Math.max(.001,seconds));this.previous=frame.timestamp;this.elapsed+=seconds*PLANE_PLAYBACK_RATE;this.updateMotion(parameters);this.trackOnsets(parameters);this.recordEmissions(parameters);const target=clamp(frame.rms/.075),tau=target>this.pulseEnvelope?.045:.3;this.pulseEnvelope+=(target-this.pulseEnvelope)*(1-Math.exp(-dt/tau));
     const active = new Set(activeMicSlots(parameters).map(slot => slot.id));
     if (parameters.microphone.enabled) active.add('microphone');
     for (const id of this.microphones.keys()) if (!active.has(id)) this.microphones.delete(id);
@@ -261,7 +264,7 @@ class PlaneState {
         history = new MicHistory(frame.sampleRate);
         this.microphones.set(id,history);
       }
-      history.append(samples,dt);
+      history.append(samples,dt,parameters.smoothOnset);
     }
   }
 
@@ -437,6 +440,12 @@ class PlaneState {
     return {range:this.compositeRange,microphoneLagSamples};
   }
 
+  private trackOnsets(parameters: DspParameters) {
+    const active = new Set(parameters.oscillators.filter(slot => slot.playing && slot.source !== 'mic').map(slot => slot.sourceVoiceKey ?? slot.id));
+    for (const key of this.activeOnsets.keys()) if (!active.has(key)) this.activeOnsets.delete(key);
+    for (const key of active) if (!this.activeOnsets.has(key)) this.activeOnsets.set(key, this.elapsed);
+  }
+
   private sources(parameters:DspParameters):PhysicalSource[] {
     const slots = parameters.oscillators.filter(slot => slot.playing);
     const count = slots.length + Number(parameters.microphone.enabled);
@@ -447,7 +456,9 @@ class PlaneState {
       const oscillator = usesDefaultPressureMotion(parameters) ? slot : {
         ...slot, frequency: pressureVisualFrequency(slot.frequency,parameters)/pressureClockRate,
       };
-      return {kind:'oscillator',oscillator,emittedHz:slot.frequency,index,count,direction};
+      const start = this.activeOnsets.get(slot.sourceVoiceKey ?? slot.id) ?? 0;
+      const gain = parameters.smoothOnset && parameters.pressurePropagation === 'current' ? onsetGain(this.elapsed-start, visualOnsetSeconds*PLANE_PLAYBACK_RATE) : 1;
+      return {kind:'oscillator',oscillator,emittedHz:slot.frequency,index,count,direction,onsetGain:gain};
     });
     if (parameters.microphone.enabled) sources.push({
       kind:'microphone',id:'microphone',influence:parameters.microphone.visualInfluence,
@@ -494,7 +505,7 @@ class PlaneState {
       entry.source = source;
       entry.stoppedAt = undefined;
       const {frequency, waveform, phase} = source.oscillator;
-      entry.history.record(this.elapsed, frequency, this.sourceAmplitude(source), waveform, phase * Math.PI / 180, source.emittedHz);
+      entry.history.record(this.elapsed, frequency, this.sourceAmplitude(source), waveform, phase * Math.PI / 180, source.emittedHz, parameters.smoothOnset ? visualOnsetSeconds * PLANE_PLAYBACK_RATE : 0);
       this.emissions.set(key, entry);
     }
     const travel = Math.max(1, ...Array.from(this.emissions.values(), entry => this.propagationDelay(entry.source, parameters)));
@@ -537,7 +548,7 @@ class PlaneState {
     if (source.kind === 'microphone') return this.sourceSignalAt(source, time);
     const emission = this.emissions.get(this.emissionKey(source))?.history.at(emissionTime);
     if (!emission?.amplitude) return 0;
-    return emission.amplitude * oscillatorPressure(emission.waveform, emission.frequency, emissionTime - emission.time - (source.alignmentOffset ?? 0), emission.phase);
+    return emissionAmplitude(emission, emissionTime) * oscillatorPressure(emission.waveform, emission.frequency, emissionTime - emission.time - (source.alignmentOffset ?? 0), emission.phase);
   }
 
   private cachePressureTravel(states: {geometry: ReturnType<PlaneState['geometry']>}[]) {
@@ -647,10 +658,11 @@ class PlaneState {
         const color = frequencyColor
           ? (emission === historyIndex.emissions[bucket] ? historyIndex.colors[bucket] : colorFor(emission.emittedHz))
           : fallbackColor;
-        if (!emission.amplitude) return write(0,0,color);
-        const value = emission.amplitude*oscillatorPressure(emission.waveform,emission.frequency,
+        const level = emissionAmplitude(emission, emissionTime);
+        if (!level) return write(0,0,color);
+        const value = level*oscillatorPressure(emission.waveform,emission.frequency,
           emissionTime-emission.time-alignment,emission.phase);
-        return write(value,emission.amplitude,color);
+        return write(value,level,color);
       };
     });
   }
@@ -680,7 +692,7 @@ class PlaneState {
         historyIndex?.at(historyIndex.bucket(delay), delay, time);
       const sampleHistorical = (time: number, emissionTime: number, emission: Emission) => {
         if (source.kind === 'microphone') return this.sourceSignalAt(source, time);
-        return emission?.amplitude ? emission.amplitude * oscillatorPressure(emission.waveform,
+        return emission?.amplitude ? emissionAmplitude(emission, emissionTime) * oscillatorPressure(emission.waveform,
           emission.frequency, emissionTime - emission.time - alignment, emission.phase) : 0;
       };
       const sampleCurrent = (time: number) => {
@@ -813,7 +825,7 @@ class PlaneState {
     return mixed;
   }
 
-  private sourceAmplitude(source:PhysicalSource){return source.kind==='oscillator' ? .35*Math.pow(10,source.oscillator.levelDb/20) : Math.max(.006,source.history?.reference??.02);}
+  private sourceAmplitude(source:PhysicalSource){return source.kind==='oscillator' ? .35*Math.pow(10,source.oscillator.levelDb/20)*(source.onsetGain??1) : Math.max(.006,source.history?.reference??.02);}
   private sourceSignalAt(source:PhysicalSource,time:number){if(source.kind==='oscillator')return this.sourceAmplitude(source)*oscillatorPressure(source.oscillator.waveform,source.oscillator.frequency,(this.delayScale===1?time:this.elapsed+(time-this.elapsed)*this.delayScale)-(source.alignmentOffset??0),source.oscillator.phase*Math.PI/180);return (source.history?.at(time-this.elapsed)??0)*source.influence;}
   private geometry(source:PhysicalSource,parameters:DspParameters){const radians=source.direction*Math.PI/180,dx=Math.cos(radians),dy=Math.sin(radians),corner=this.size*Math.SQRT2/2,origin=layerOrigin(source.index,source.count,parameters),sourceX=this.size/2+origin.x/570*this.size*(referenceFieldMeters/this.fieldMeters),sourceY=this.size/2+origin.y/570*this.size*(referenceFieldMeters/this.fieldMeters);return{dx,dy,corner,radial:parameters.waveGeometry==='radial',sourceX,sourceY};}
   private distanceMeters(x:number,y:number,geometry:ReturnType<PlaneState['geometry']>){if(!geometry.radial){const localX=(x-geometry.sourceX)/this.size,localY=(y-geometry.sourceY)/this.size;return (geometry.dx*localX+geometry.dy*localY+Math.SQRT2/2)*PLANE_SPATIAL_SCALE_METERS;}return Math.hypot(x-geometry.sourceX,y-geometry.sourceY)*PLANE_SPATIAL_SCALE_METERS/this.size;}
@@ -924,6 +936,7 @@ export class WorkshopRenderer implements DspRendererContract {
       const diagnostics = this.plane.diagnostics();
       delete this.canvas.dataset.planeOverlays;
       this.canvas.dataset.planePressureRange = diagnostics.range.join(',');
+      this.canvas.dataset.smoothOnset = String(p.smoothOnset);
       this.canvas.dataset.planeMicrophoneLagSamples = String(diagnostics.microphoneLagSamples);
     } else if (!plane && refreshField) {
       if (p.mode === 'timeFrequency') this.renderHistory(size, waveformHeight);

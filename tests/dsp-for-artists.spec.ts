@@ -1,5 +1,5 @@
 import {pressureMotionPresets, pressureVisualFrequency, pressureWavelength} from '../src/lib/dsp-for-artists/pressure-motion';
-import {PressureHistory} from '../src/lib/dsp-for-artists/pressure-history';
+import {PressureHistory, emissionAmplitude} from '../src/lib/dsp-for-artists/pressure-history';
 import {modelOscillatorPower} from '../src/lib/dsp-for-artists/modeled-spectrum';
 import { relativeSpectrum } from '../src/lib/relative-spectrum';
 import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {baseParameters,decodeSketch,encodeSketch,lessons,oscillator,migrateLegacyMicrophone} from '../src/lib/dsp-for-artists/course';import {colorAt} from '../src/components/dsp-for-artists/canvas';import {oscillatorsFromParameters} from '../src/lib/dsp-for-artists/engine';import {resampleSpectrumDisplay,combineSpectrumIntensities,compositeSeparatedPressureColors,directionalDistanceMeters,modeledOscillatorPressureAtListener,monochromeSourceLuminance,oscillatorPressure,physicalWavelength,pressureLayerSignal,separatedPressureColor,travelingWaveTime,virtualListenerDistanceMeters,visualSources,layerOrigin,layerDirectionDegrees} from '../src/lib/dsp-for-artists/renderer';
@@ -635,4 +635,31 @@ test('Acoustic Pressure calibration preserves crest spacing when the projection 
     await expect.poll(spacing).toBeGreaterThan(300);
     expect(await spacing()).toBeLessThan(324);
   }
+});
+
+test('visual onset ramp follows emission time, not pitch changes or renderer frames', () => {
+  const history = new PressureHistory();
+  history.record(0, 110, .8, 'sine', 0, 110, .01);
+  expect(emissionAmplitude(history.at(.005),.005)).toBeCloseTo(.4);
+  history.record(.006, 220, .8, 'sine', 0, 220, .01);
+  expect(emissionAmplitude(history.at(.007),.007)).toBeCloseTo(.56);
+  expect(emissionAmplitude(history.at(.011),.011)).toBeCloseTo(.8);
+  history.record(.02, 220, 0, 'sine', 0);
+  history.record(.03, 220, .8, 'sine', 0, 220, .01);
+  expect(emissionAmplitude(history.at(.035),.035)).toBeCloseTo(.4);
+  history.record(.05, 220, 0, 'sine', 0);
+  history.record(.06, 220, .8, 'sine', 0, 220, 0);
+  expect(emissionAmplitude(history.at(.06),.06)).toBeCloseTo(.8);
+});
+
+test('Waveform panel offers a default-on gradual onset switch', async ({page}) => {
+  await installAudioMock(page);
+  await page.goto('/lab/dsp-for-artists/interference-patterns');
+  const waveform = await expand(page,'waveform');
+  const onset = waveform.getByLabel('Gradual onset');
+  await expect(onset).toBeChecked();
+  await onset.uncheck();
+  await expect(onset).not.toBeChecked();
+  await onset.check();
+  await expect(onset).toBeChecked();
 });

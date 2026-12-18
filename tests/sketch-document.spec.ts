@@ -38,3 +38,15 @@ test('DSP sketch preserves Electric Sea input configuration', () => {
   expect(document.input?.inputMode).toBe('electric-sea');
   expect(document.input?.electricSettings.streamId).toBe('test-stream');
 });
+
+test('gradual onset migrates legacy sketches and preserves an explicit sharp onset', () => {
+  for (const document of [
+    createWaveSketch({...waveDefaults, smoothOnset:false}),
+    createDspSketch({...baseParameters, smoothOnset:false}, 'interference-patterns'),
+  ]) {
+    expect(parseSketchDocument(document).parameters.smoothOnset).toBe(false);
+    const legacy = {...document, parameters: {...document.parameters} as Record<string, unknown>};
+    delete legacy.parameters.smoothOnset;
+    expect(parseSketchDocument(legacy).parameters.smoothOnset).toBe(true);
+  }
+});

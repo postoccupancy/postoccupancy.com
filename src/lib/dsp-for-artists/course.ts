@@ -15,6 +15,7 @@ export const MAX_OSCILLATOR_SLOTS = 9;
 
 export interface DspMicrophone { enabled:boolean;gainDb:number;visualInfluence:number;cutoff:number;direction:number;analyzing:boolean;monitoring:boolean }
 export interface DspParameters extends PressureMotion {
+  smoothOnset: boolean;
   waveformInSketch: boolean;
   waveformInPresentation: boolean;
   waveformInterval: number;
@@ -30,7 +31,7 @@ export const oscillator=(id:string,frequency:number,direction=0):DspOscillator=>
 export const baseParameters:DspParameters={
  oscillators:[oscillator('oscillator-1',110,0)],microphone:{enabled:false,gainDb:0,visualInfluence:1.5,cutoff:12000,direction:0,analyzing:true,monitoring:false},monitorMuted:true,
  analysis:'fft',spectrum:'raw',frequencyAxis:'log',fftSize:2048,spectrumDisplayBands:256,spectrumSource:'measured',cwtCycles:6,cwtAverage:120,harmonicMarkers:false,fixedDb:false,dbFloor:-90,dbCeiling:-15,
- mode:'stripes',amplitudeBlend:'multiply',excludeQuietSpectrumValues:false,rgbBlend:'multiply',blendAmount:.5,radialExtent:400,radialSourceRadius:1,waveGeometry:'linear',layerLayout:'line',layerSource:'separate',...pressureMotionPresets.default,waveformInSketch:true,waveformInPresentation:true,waveformInterval:50,waveformAlignment:'',pressurePropagation:'current',pressureComposition:'separated',pressureDomainPersistence:15,pressureDomainCleanup:true,pressureDomainSoftening:22,pressureLayerColor:'source',pressureTone:'continuous',layoutRadius:400,layerRotation:'none',angleStep:60,angleOffset:0,xSpacing:120,ySpacing:0,
+ mode:'stripes',amplitudeBlend:'multiply',excludeQuietSpectrumValues:false,rgbBlend:'multiply',blendAmount:.5,radialExtent:400,radialSourceRadius:1,waveGeometry:'linear',layerLayout:'line',layerSource:'separate',...pressureMotionPresets.default,smoothOnset:true,waveformInSketch:true,waveformInPresentation:true,waveformInterval:50,waveformAlignment:'',pressurePropagation:'current',pressureComposition:'separated',pressureDomainPersistence:15,pressureDomainCleanup:true,pressureDomainSoftening:22,pressureLayerColor:'source',pressureTone:'continuous',layoutRadius:400,layerRotation:'none',angleStep:60,angleOffset:0,xSpacing:120,ySpacing:0,
  palette:'spectral',rmsPulse:'off',rmsPulseDepth:2,rmsLuminosity:false,colorPulseDepth:2,pressureChroma:1.5,exposure:25,gate:0,adaptive:false,adaptation:.5,contrast:1,response:0,persistence:0,diffusion:0,background:.08,
 };
 export interface Lesson {slug:LessonSlug;number:number;title:string;summary:string;defaults:Partial<DspParameters>;exercises:string[]}

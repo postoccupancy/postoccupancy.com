@@ -79,3 +79,5 @@ Core principles: one persistent workshop audio engine and canvas host across les
 ## Pressure field sampling
 
 - All Pressure compositions share cached pixel travel times and per-frame emission history lookups. Combined Output evaluates the mix at each layer’s travel time and retains the existing Current-mode mixed buffer where applicable. Composition-specific shading and Color Domains ownership run after sampling. Waveform-only rendering samples the cross section directly.
+
+- Visual onset control: Gradual onset defaults to a one-second visual attack for new oscillator identities and newly captured microphone samples. Historical pressure stores attack start/duration with emissions and samples the envelope at the exact delayed time; Current pressure fades newly activated oscillators without changing its instantaneous-field semantics. Disabling the switch keeps exact historical lookup and continuous carrier phase. The setting is serialized with sketches and presentation state; older snapshots default to gradual onset.

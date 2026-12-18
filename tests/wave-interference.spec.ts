@@ -95,3 +95,17 @@ test('wavefront interpolation preserves phase and separates the amplitude discon
     expect(waveFrontCoverage(front,front+.1,pixelWidth)).toBe(0);
   }
 });
+
+test('Plane Waves defaults to gradual onset and retains precise lookup when disabled', async ({page}) => {
+  await page.routeWebSocket('wss://rf.postoccupancy.com', () => {});
+  await page.goto('/instruments/wave-interference');
+  const onset = page.getByLabel('Gradual onset');
+  await expect(onset).toBeChecked();
+  const canvas = page.getByLabel('Wave Interference visualization');
+  await expect(canvas).toHaveAttribute('data-wave-front-mode','precise');
+  await expect(canvas).toHaveAttribute('data-smooth-onset','true');
+  await onset.uncheck();
+  await expect(canvas).toHaveAttribute('data-smooth-onset','false');
+  await expect(canvas).toHaveAttribute('data-wave-front-mode','precise');
+  expect(decodeWaveState(encodeWaveState({...waveDefaults,smoothOnset:false})).smoothOnset).toBe(false);
+});

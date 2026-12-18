@@ -11,7 +11,7 @@ import { waveDefaults, type WaveState } from '@/lib/wave-interference/state';
 type Mode = 'continuous' | 'abrupt' | 'ramp';
 const state: WaveState = {
   ...waveDefaults, visualization: 'plane', geometry: 'rings', arrangement: 'line',
-  layers: 1, xSpacing: 0, ySpacing: 0, rmsLuminosity: false, exposure: 25, blend: 'screen',
+  layers: 1, smoothOnset: false, xSpacing: 0, ySpacing: 0, rmsLuminosity: false, exposure: 25, blend: 'screen',
 };
 const resolutions = [360, 540, 720, 1080, 1440, 2160];
 const rampDuration = 1;
