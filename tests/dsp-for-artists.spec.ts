@@ -1,5 +1,5 @@
 import {pressureMotionPresets, pressureVisualFrequency, pressureWavelength} from '../src/lib/dsp-for-artists/pressure-motion';
-import {PressureHistory} from '../src/lib/dsp-for-artists/pressure-history';
+import {PressureHistory, emissionAmplitude} from '../src/lib/dsp-for-artists/pressure-history';
 import {modelOscillatorPower} from '../src/lib/dsp-for-artists/modeled-spectrum';
 import { relativeSpectrum } from '../src/lib/relative-spectrum';
 import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {baseParameters,decodeSketch,encodeSketch,lessons,oscillator,migrateLegacyMicrophone} from '../src/lib/dsp-for-artists/course';import {colorAt} from '../src/components/dsp-for-artists/canvas';import {oscillatorsFromParameters} from '../src/lib/dsp-for-artists/engine';import {resampleSpectrumDisplay,combineSpectrumIntensities,compositeSeparatedPressureColors,directionalDistanceMeters,modeledOscillatorPressureAtListener,monochromeSourceLuminance,oscillatorPressure,physicalWavelength,pressureLayerSignal,separatedPressureColor,travelingWaveTime,virtualListenerDistanceMeters,visualSources,layerOrigin,layerDirectionDegrees} from '../src/lib/dsp-for-artists/renderer';
@@ -635,4 +635,164 @@ test('Acoustic Pressure calibration preserves crest spacing when the projection 
     await expect.poll(spacing).toBeGreaterThan(300);
     expect(await spacing()).toBeLessThan(324);
   }
+});
+
+test('visual onset ramp follows emission time, not pitch changes or renderer frames', () => {
+  const history = new PressureHistory();
+  history.record(0, 110, .8, 'sine', 0, 110, .01);
+  expect(emissionAmplitude(history.at(.005),.005)).toBeCloseTo(.4);
+  history.record(.006, 220, .8, 'sine', 0, 220, .01);
+  expect(emissionAmplitude(history.at(.007),.007)).toBeCloseTo(.56);
+  expect(emissionAmplitude(history.at(.011),.011)).toBeCloseTo(.8);
+  history.record(.02, 220, 0, 'sine', 0);
+  history.record(.03, 220, .8, 'sine', 0, 220, .01);
+  expect(emissionAmplitude(history.at(.035),.035)).toBeCloseTo(.4);
+  history.record(.05, 220, 0, 'sine', 0);
+  history.record(.06, 220, .8, 'sine', 0, 220, 0);
+  expect(emissionAmplitude(history.at(.06),.06)).toBeCloseTo(.8);
+});
+
+test('Waveform panel offers a default-on gradual onset switch', async ({page}) => {
+  await installAudioMock(page);
+  await page.goto('/lab/dsp-for-artists/interference-patterns');
+  const waveform = await expand(page,'waveform');
+  const onset = waveform.getByLabel('Gradual onset');
+  await expect(onset).toBeChecked();
+  await onset.uncheck();
+  await expect(onset).not.toBeChecked();
+  await onset.check();
+  await expect(onset).toBeChecked();
+});
+
+test('Pressure resolution selector changes the actual field raster',async({page})=>{
+ await installAudioMock(page);
+ await page.goto('/lab/dsp-for-artists/interference-patterns');
+ await page.getByRole('button',{name:'Unmute audio'}).click();
+ const waveform=await expand(page,'waveform');
+ const canvas=page.locator('canvas');
+ await waveform.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'540 × 540',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','540x540');
+ await waveform.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'360 × 360',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
+});
+
+test('DSP domain ownership follows the surviving identity after index changes',async()=>{
+ const {PressureDomains}=await import('../src/lib/dsp-for-artists/pressure-domains');
+ const domains=new PressureDomains(),pixels=new Uint8ClampedArray(4);
+ domains.begin(1,['a','b']);
+ domains.choose(0,new Float64Array([.3,1]),new Uint32Array([0xff0000,0x00ff00]),new Float64Array([1,1]),.2);
+ domains.render(pixels,false,0,false);
+ expect(Array.from(pixels)).toEqual([0,255,0,255]);
+ domains.begin(1,['b','c']);
+ domains.choose(0,new Float64Array([.85,1]),new Uint32Array([0x00ff00,0x0000ff]),new Float64Array([1,1]),.2);
+ domains.render(pixels,false,0,false);
+ expect(Array.from(pixels)).toEqual([0,255,0,255]);
+ domains.begin(1,['c']);
+ domains.choose(0,new Float64Array([1]),new Uint32Array([0x0000ff]),new Float64Array([1]),.2);
+ domains.render(pixels,false,0,false);
+ expect(Array.from(pixels)).toEqual([0,0,255,255]);
+});
+
+test('DSP GPU renders all pressure compositions and supports a high raster',async({page})=>{
+ const support=await page.evaluate(()=>{const gl=document.createElement('canvas').getContext('webgl2');const float=!!(gl?.getExtension('EXT_color_buffer_float')||gl?.getExtension('EXT_color_buffer_half_float'));gl?.getExtension('WEBGL_lose_context')?.loseContext();return {webgl:!!gl,float};});
+ test.skip(!support.webgl,'WebGL2 unavailable in this browser');
+ await installAudioMock(page);
+ const settings={...baseParameters,mode:'pressure' as const,rasterResolution:360,oscillators:[{...oscillator('oscillator-1',220),waveform:'triangle' as const}, {...oscillator('oscillator-2',330,90),waveform:'sawtooth' as const}]};
+ await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=webgl&sketch='+encodeSketch(settings));
+ await page.getByRole('button',{name:'Unmute audio'}).click();
+ const canvas=page.locator('canvas');
+ await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+ const expression=await expand(page,'expression');
+ await expect(expression).toBeVisible();
+ for(const [label,composition] of [['Separate','separated'],['Masked','organic'],['Combined','combined']] as const){
+  await selectSegment(page,'Source edges: '+label);
+  await expect(canvas).toHaveAttribute('data-pressure-composition',composition);
+  await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+ }
+ await selectSegment(page,'Color: Grayscale');await selectSegment(page,'Pressure tone: Zero crossing');
+ await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+ if(support.float){
+  await page.getByRole('button',{name:'Color Domains preset'}).click();
+  await expect(canvas).toHaveAttribute('data-plane-domain-backend','webgl-three-pass');
+  await selectSegment(page,'Propagation: Historical');
+  await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+ }
+ const waveform=await expand(page,'waveform');
+ await waveform.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'1080 × 1080',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','1080x1080');
+ await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+});
+
+test('DSP explicit CPU reference caps the raster without changing saved selection',async({page})=>{
+ await installAudioMock(page);
+ const settings={...baseParameters,mode:'pressure' as const,rasterResolution:1080};
+ await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=cpu&sketch='+encodeSketch(settings));
+ const canvas=page.locator('canvas');
+ await expect(canvas).toHaveAttribute('data-plane-backend','cpu');
+ await expect(canvas).toHaveAttribute('data-internal-raster','720x720');
+ const waveform=await expand(page,'waveform');
+ await expect(waveform.getByRole('combobox',{name:'Resolution',exact:true})).toContainText('1080');
+});
+
+
+test('DSP waveform timing experiments preserve the field and expose separate counters',async({page})=>{
+ await installAudioMock(page);
+ const settings={...baseParameters,mode:'pressure' as const,rasterResolution:360,waveformInterval:50,waveformInSketch:true};
+ for(const mode of ['display','freeze'] as const){
+  await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=webgl&waveform='+mode+'&sketch='+encodeSketch(settings));
+  const canvas=page.locator('canvas');
+  await expect(canvas).toHaveAttribute('data-waveform-mode',mode);
+  await expect.poll(async()=>Number(await canvas.getAttribute('data-waveform-count'))).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  const start=Number(await canvas.getAttribute('data-waveform-count'));
+  const field=Number(await canvas.getAttribute('data-render-count'));
+  await expect.poll(async()=>Number(await canvas.getAttribute('data-render-count'))).toBeGreaterThan(field+3);
+  if(mode==='display')await expect.poll(async()=>Number(await canvas.getAttribute('data-waveform-count'))).toBeGreaterThan(start);
+  else expect(Number(await canvas.getAttribute('data-waveform-count'))).toBe(start);
+ }
+});
+
+
+test('DSP defaults to display-synchronized waveform timing without changing explicit slower intervals',()=>{
+ expect(baseParameters.waveformInterval).toBe(16);
+ expect({...baseParameters,...decodeSketch(encodeSketch({...baseParameters,waveformInterval:50}))}.waveformInterval).toBe(50);
+ expect({...baseParameters,...decodeSketch(encodeSketch(baseParameters))}.waveformInterval).toBe(16);
+});
+
+test('DSP maximum benchmark fixture loads nine oscillators without persisting lesson changes',async({page})=>{
+ await installAudioMock(page);
+ await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=cpu&resolution=360&benchmark=1&load=maximum');
+ await expect(page.getByRole('combobox',{name:'Oscillator count'})).toHaveText('9');
+ await expect(page.locator('canvas')).toHaveAttribute('data-pressure-composition','domains');
+ await expect(page.getByRole('button',{name:'Run 60s benchmark'})).toBeVisible();
+ expect(await page.evaluate(()=>sessionStorage.getItem('dsp-for-artists:v6:lessons'))).toBeNull();
+});
+
+
+test('DSP domain shader starts with two real GLSL directive lines',async()=>{
+ const {pressureDomainFragmentSource}=await import('../src/lib/dsp-for-artists/pressure-gpu');
+ expect(pressureDomainFragmentSource().split('\n').slice(0,2)).toEqual(['#version 300 es','#define DOMAINS']);
+});
+
+test.describe('DSP maximum GPU fixture',()=>{
+ test.use({launchOptions:{args:['--enable-unsafe-swiftshader']}});
+ test('nine-source Color Domains initializes without a CPU fallback',async({page})=>{
+  const supported=await page.evaluate(()=>{
+   const gl=document.createElement('canvas').getContext('webgl2');
+   if(!gl)return false;
+   const supported=Boolean(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'));
+   gl.getExtension('WEBGL_lose_context')?.loseContext();return supported;
+  });
+  test.skip(!supported,'WebGL2 renderable half-float textures unavailable');
+  await installAudioMock(page);
+  await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=webgl&resolution=360&benchmark=1&load=maximum');
+  const canvas=page.locator('canvas');
+  await expect(canvas).toHaveAttribute('data-plane-retained-layers','9',{timeout:15000});
+  await expect(canvas).toHaveAttribute('data-plane-domain-backend','webgl-three-pass',{timeout:15000});
+  await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+  await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
+ });
 });

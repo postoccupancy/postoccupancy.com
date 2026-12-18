@@ -35,6 +35,7 @@ export function DspPresentation() {
   const [length, setLength] = useState('');
   const lineRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<DspAnalysisFrame | null>(null);
+  const liveParametersRef=useRef<DspParameters|null>(null);
 
   useEffect(() => {
     const session = params.get('session');
@@ -42,8 +43,11 @@ export function DspPresentation() {
     const channel = new BroadcastChannel(`dsp-for-artists:${session}`);
     channel.onmessage = event => {
       if (event.data?.type === 'state') {
-        setParameters(current => ({...current, ...validateParameters(event.data.parameters)}));
+        const next={...baseParameters,...validateParameters(event.data.parameters)};
+        liveParametersRef.current=next;setParameters(next);
         setConnected(true);
+      } else if(event.data?.type==='live-state'){
+        liveParametersRef.current={...baseParameters,...validateParameters(event.data.parameters)};
       } else if (event.data?.type === 'analysis') {
         frameRef.current = event.data.frame as DspAnalysisFrame;
       }
@@ -55,7 +59,7 @@ export function DspPresentation() {
   const showCalibration = connected && parameters.mode === 'pressure' && parameters.pressureScale === 'calibrated';
   const measuredMeters = Number(length);
   return <Box sx={{position:'fixed',inset:0,bgcolor:'#050919'}}>
-    <DspCanvas presentation external={{parameters,frameRef}} pressureCalibration={calibration}/>
+    <DspCanvas presentation external={{parameters,frameRef,liveParametersRef}} pressureCalibration={calibration}/>
     {!connected&&<Typography sx={{position:'absolute',inset:0,display:'grid',placeItems:'center',color:'white'}}>Waiting for the tutorial window…</Typography>}
     {showCalibration&&<Box sx={{position:'absolute',right:16,bottom:16,bgcolor:'background.paper',p:1.5,borderRadius:1}}>
       {calibrating ? <Box component="form" onSubmit={event=>{

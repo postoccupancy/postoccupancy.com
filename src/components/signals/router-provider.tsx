@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import { RouterClient } from '@/lib/signals/router-client';
 import { RouterInterface } from '@/lib/router/router-interface';
 import { DEFAULT_ROUTER_URL, readRouterUrl } from '@/lib/signals/router-url';
@@ -11,8 +12,20 @@ const RouterInterfaceContext = createContext<RouterInterface | null>(null);
 export function RouterProvider({ children }: { children: ReactNode }) {
   const [router] = useState(() => new RouterClient());
   const [routerInterface] = useState(() => new RouterInterface(router));
-  useEffect(() => router.connect(readRouterUrl()), [router]);
-  useEffect(() => routerInterface.start(), [routerInterface]);
+  const pathname=usePathname();
+  const disconnect=useRef<(()=>void)|null>(null);
+  useEffect(()=>{
+    const query=new URLSearchParams(location.search);
+    const fixture=(pathname==='/instruments/wave-interference/diagnostics'||pathname==='/lab/dsp-for-artists/interference-patterns')&&query.get('gpuSuite')==='1'&&query.get('benchmark')==='1'&&query.get('load')==='maximum';
+    if(pathname==='/lab/gpu-benchmark'||fixture){
+      disconnect.current?.();disconnect.current=null;return;
+    }
+    if(!disconnect.current){
+      const stopRouter=router.connect(readRouterUrl()),stopInterface=routerInterface.start();
+      disconnect.current=()=>{stopInterface();stopRouter()};
+    }
+  },[pathname,router,routerInterface]);
+  useEffect(()=>()=>{disconnect.current?.();disconnect.current=null},[]);
   return (
     <RouterContext.Provider value={router}>
       <RouterInterfaceContext.Provider value={routerInterface}>{children}</RouterInterfaceContext.Provider>

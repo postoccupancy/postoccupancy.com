@@ -22,6 +22,7 @@ function record(value: unknown): Record<string, unknown> {
 
 function requireFields(value: Record<string, unknown>, defaults: object) {
   for (const key of Object.keys(defaults)) {
+    if ((key === 'smoothOnset' || key === 'rasterResolution') && !Object.prototype.hasOwnProperty.call(value, key)) continue; // Added after schema v1; older saves use the new default.
     if (!Object.prototype.hasOwnProperty.call(value, key)) throw new Error('Incomplete sketch snapshot: ' + key);
   }
 }
@@ -52,6 +53,7 @@ export function parseSketchDocument(input: unknown): SketchDocument {
   const parameters = record(document.parameters);
   if (document.instrument === 'dsp-for-artists') {
     requireFields(parameters, baseParameters);
+    if ('smoothOnset' in parameters && typeof parameters.smoothOnset !== 'boolean') throw new Error('Invalid onset setting');
     const validated = validateParameters(parameters);
     requireFields(record(validated), baseParameters);
     if (!Array.isArray(parameters.oscillators) || !parameters.microphone || typeof parameters.microphone !== 'object') throw new Error('Invalid DSP sources');
