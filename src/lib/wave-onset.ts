@@ -5,6 +5,11 @@ export function onsetGain(age: number, duration = visualOnsetSeconds) {
   return duration > 0 ? Math.max(0, Math.min(1, age / duration)) : 1;
 }
 
+/** Retained histories emit nothing after release, even with positive exposure. */
+export function emittedWaveGain(active: boolean, smooth: boolean, age: number, duration = visualOnsetSeconds) {
+  return !active ? 0 : smooth ? onsetGain(age, duration) : 1;
+}
+
 /** Apply exposure before the emitted attack, not as a post-attack amplitude floor. */
 export function exposedOnsetAmplitude(amplitude: number, gain: number, exposure: number) {
   return Math.max(0, Math.min(gain, amplitude + exposure * gain));

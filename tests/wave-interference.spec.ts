@@ -249,3 +249,19 @@ test('Color Domains remaps persistent ownership by source, not compacted history
  expect([...remapDomainOwners([b,c],[b,c,d])]).toEqual([0,1]);
  expect([...remapDomainOwners([b,c],[d])]).toEqual([-1,-1]);
 });
+
+
+test('released sources cannot emit phantom pressure at high exposure', async () => {
+  const {emittedWaveGain, exposedOnsetAmplitude} = await import('../src/lib/wave-onset');
+  const exposure = (60-25)/54;
+  for (const smooth of [true,false]) {
+    const emitted = emittedWaveGain(true,smooth,2);
+    const released = emittedWaveGain(false,smooth,2);
+    expect(emitted).toBe(1);
+    expect(released).toBe(0);
+    expect(exposedOnsetAmplitude(.4,emitted,exposure)).toBe(1);
+    expect(exposedOnsetAmplitude(0,released,exposure)).toBe(0);
+  }
+  expect(emittedWaveGain(true,true,.25)).toBe(.25);
+  expect(emittedWaveGain(true,false,.25)).toBe(1);
+});
