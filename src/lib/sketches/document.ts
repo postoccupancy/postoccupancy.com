@@ -22,7 +22,7 @@ function record(value: unknown): Record<string, unknown> {
 
 function requireFields(value: Record<string, unknown>, defaults: object) {
   for (const key of Object.keys(defaults)) {
-    if (key === 'smoothOnset' && !Object.prototype.hasOwnProperty.call(value, key)) continue; // Added after schema v1; older saves use the new default.
+    if ((key === 'smoothOnset' || key === 'rasterResolution') && !Object.prototype.hasOwnProperty.call(value, key)) continue; // Added after schema v1; older saves use the new default.
     if (!Object.prototype.hasOwnProperty.call(value, key)) throw new Error('Incomplete sketch snapshot: ' + key);
   }
 }

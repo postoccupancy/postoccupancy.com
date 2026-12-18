@@ -109,3 +109,21 @@ test('Plane Waves defaults to gradual onset and retains precise lookup when disa
   await expect(canvas).toHaveAttribute('data-wave-front-mode','precise');
   expect(decodeWaveState(encodeWaveState({...waveDefaults,smoothOnset:false})).smoothOnset).toBe(false);
 });
+
+test('Plane Waves resolution selector resizes the CPU raster without remounting the canvas',async({page})=>{
+ await page.routeWebSocket('wss://rf.postoccupancy.com',()=>{});
+ await page.goto('/instruments/wave-interference?renderer=cpu');
+ const canvas=page.getByLabel('Wave Interference visualization');
+ await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
+ await canvas.evaluate(node=>{(node as HTMLCanvasElement & {token?:string}).token='same'});
+ await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'540 × 540',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','540x540');
+ await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'2160 × 2160 (GPU)',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','720x720');
+ await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'Auto (URL/default)',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
+ expect(await canvas.evaluate(node=>(node as HTMLCanvasElement & {token?:string}).token)).toBe('same');
+});

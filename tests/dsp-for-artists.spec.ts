@@ -663,3 +663,17 @@ test('Waveform panel offers a default-on gradual onset switch', async ({page}) =
   await onset.check();
   await expect(onset).toBeChecked();
 });
+
+test('Pressure resolution selector changes the actual field raster',async({page})=>{
+ await installAudioMock(page);
+ await page.goto('/lab/dsp-for-artists/interference-patterns');
+ await page.getByRole('button',{name:'Unmute audio'}).click();
+ const waveform=await expand(page,'waveform');
+ const canvas=page.locator('canvas');
+ await waveform.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'540 × 540',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','540x540');
+ await waveform.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'360 × 360',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
+});

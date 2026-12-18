@@ -50,3 +50,12 @@ test('gradual onset migrates legacy sketches and preserves an explicit sharp ons
     expect(parseSketchDocument(legacy).parameters.smoothOnset).toBe(true);
   }
 });
+
+test('plane resolution persists and defaults for older saved documents', () => {
+  for (const document of [createWaveSketch({...waveDefaults,rasterResolution:720}),createDspSketch({...baseParameters,rasterResolution:540},'interference-patterns')]) {
+    expect(parseSketchDocument(document).parameters.rasterResolution).toBe(document.parameters.rasterResolution);
+    const legacy = {...document,parameters:{...document.parameters} as Record<string,unknown>};
+    delete legacy.parameters.rasterResolution;
+    expect(parseSketchDocument(legacy).parameters.rasterResolution).toBe(0);
+  }
+});

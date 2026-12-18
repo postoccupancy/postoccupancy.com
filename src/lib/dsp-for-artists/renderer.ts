@@ -1,3 +1,4 @@
+import { cpuPlaneResolution } from '../plane-resolution';
 import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond } from './pressure-motion';
 import { emissionFrequencyColor, PressureDomains, zeroCrossingCoverage } from './pressure-domains';
 import { PressureHistory, emissionAmplitude } from './pressure-history';
@@ -967,7 +968,7 @@ export class WorkshopRenderer implements DspRendererContract {
     // Render a square large enough to cover the viewport, then crop without stretching.
     const height = Math.max(1, this.height - waveformHeight);
     const side = Math.max(this.width, height);
-    const raster = Math.max(2, Math.round(Math.min(side * this.pixelRatio, PRESSURE_RASTER_LIMIT)));
+    const raster = parameters.rasterResolution ? cpuPlaneResolution(parameters.rasterResolution) : Math.max(2, Math.round(Math.min(side * this.pixelRatio, PRESSURE_RASTER_LIMIT)));
     this.canvas.dataset.internalRaster = `${raster}x${raster}`;
     this.plane.resize(raster, side / calibration);
     const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
@@ -1110,7 +1111,7 @@ export class WorkshopRenderer implements DspRendererContract {
   private rasterSize(waveformHeight: number) {
     const side = Math.min(this.width, this.height - waveformHeight);
     const limit = this.parameters.mode === 'pressure' ? PRESSURE_RASTER_LIMIT : 480;
-    const size = Math.max(2, Math.round(Math.min(side * this.pixelRatio, limit)));
+    const size = this.parameters.mode === 'pressure' && this.parameters.rasterResolution ? cpuPlaneResolution(this.parameters.rasterResolution) : Math.max(2, Math.round(Math.min(side * this.pixelRatio, limit)));
     this.canvas.dataset.internalRaster = `${size}x${size}`;
     return size;
   }
