@@ -319,7 +319,7 @@ class PlaneState {
     }
   }
 
-  render(parameters:DspParameters, sliceOnly = false, alignment = '', refreshSlice=true){this.updateMotion(parameters);const size=this.size,ctx=this.context,sources=this.propagationSources(parameters);
+  render(parameters:DspParameters, sliceOnly = false, alignment = '', refreshSlice=true):HTMLCanvasElement{this.updateMotion(parameters);const size=this.size,ctx=this.context,sources=this.propagationSources(parameters);
     if(!sliceOnly){this.layerCount=sources.length;this.sourceKeys=sources.map(source=>source.kind==='oscillator'?this.emissionKey(source):source.id).join('|');}
     const reference = sources.find(source => source.kind === 'oscillator' &&
       source.oscillator.playing && source.oscillator.id === alignment);

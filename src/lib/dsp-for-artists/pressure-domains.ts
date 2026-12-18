@@ -4,9 +4,9 @@ const clamp = (value: number) => Math.max(0, Math.min(1, value));
 const frequencyPalette=['#FF4938','#FF8A00','#E83E8C','#8B5CF6','#00C2FF','#2455FF'];
 const rgb=(hex:string)=>[1,3,5].map(offset=>parseInt(hex.slice(offset,offset+2),16));
 const frequencyRgb=frequencyPalette.map(rgb),FREQUENCY_COLOR_STEPS=1023,frequencyColorLut=Uint32Array.from({length:FREQUENCY_COLOR_STEPS+1},(_,index)=>{const scaled=index/FREQUENCY_COLOR_STEPS*(frequencyRgb.length-1),left=Math.min(frequencyRgb.length-2,Math.floor(scaled)),fraction=scaled-left,a=frequencyRgb[left],b=frequencyRgb[left+1],r=Math.round(a[0]+(b[0]-a[0])*fraction),g=Math.round(a[1]+(b[1]-a[1])*fraction),blue=Math.round(a[2]+(b[2]-a[2])*fraction);return(r<<16)|(g<<8)|blue;});
-export function emissionFrequencyColor(hz: number) {
-  return frequencyColorLut[Math.round(clamp(Math.log(Math.max(60,hz)/60)/Math.log(100))*FREQUENCY_COLOR_STEPS)];
-}
+export const emissionFrequencyColorLut=frequencyColorLut;
+export function emissionFrequencyColorIndex(hz:number){return Math.round(clamp(Math.log(Math.max(60,hz)/60)/Math.log(100))*FREQUENCY_COLOR_STEPS);}
+export function emissionFrequencyColor(hz: number) { return frequencyColorLut[emissionFrequencyColorIndex(hz)]; }
 
 export function zeroCrossingCoverage(value: number, gradient: number) {
   const unit = gradient === 0 ? Number(value >= 0) : clamp(.5 + value/gradient);

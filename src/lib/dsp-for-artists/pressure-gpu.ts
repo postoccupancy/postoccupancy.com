@@ -1,7 +1,7 @@
-import { configureNearestTexture, createFieldContext, createFullscreenProgram, domainCleanupFragment, domainRead, remapDomainOwners } from '../rendering/webgl-field';
+import { configureNearestTexture, createFieldContext, createFullscreenProgram, domainCleanupFragment, domainShadeFragment, remapDomainOwners } from '../rendering/webgl-field';
 import type { DspParameters } from './course';
 import type { Emission } from './pressure-history';
-import { emissionFrequencyColor } from './pressure-domains';
+import { emissionFrequencyColor, emissionFrequencyColorIndex, emissionFrequencyColorLut } from './pressure-domains';
 
 export interface PressureGpuLayer {
  key: string;
@@ -23,11 +23,9 @@ uniform bool radial, historical, combined, screen, organicScreen, hard;
 uniform float delayScale, gain, pulse, colorPulse, persistence;
 out vec4 result;
 const float TAU=6.283185307179586;
-const vec3 background=vec3(5.,9.,25.)/255.;
 vec4 layer(int l,int col){return texelFetch(layerData,ivec2(col,l),0);}
 vec4 dataAt(int i){int w=textureSize(historyData,0).x;return texelFetch(historyData,ivec2(i%w,i/w),0);}
 vec3 unpackColor(float c){uint v=uint(c);return vec3(float((v>>16u)&255u),float((v>>8u)&255u),float(v&255u))/255.;}
-float packColor(vec3 c){uvec3 v=uvec3(floor(clamp(c,0.,1.)*255.+.5));return float((v.r<<16u)|(v.g<<8u)|v.b);}
 float oscillator(float phase,int wave){
  if(wave==1)return sin(phase)>=0.?1.:-1.;
  if(wave==2){float cycles=phase/TAU;return 2.*(cycles-floor(cycles+.5));}
@@ -71,7 +69,7 @@ void main(){
   #ifdef DOMAINS
    float phase=s.level>0.?clamp(s.value/s.level,-1.,1.):0.;
    float score=s.level*(.7+.3*abs(phase));
-   vec4 candidate=vec4(float(l+1),packColor(mix(background,unpackColor(s.color),s.attack)),phase,0.);
+   vec4 candidate=vec4(float(l+1),s.color,phase,s.attack);
    if(score>best){best=score;owner=candidate;}
    if(l==prior){priorScore=score;previous=candidate;}
   #else
@@ -104,28 +102,6 @@ void main(){
  else{vec3 color=colorMode==0?vec3(.5+.5*n):colorMode==2?(weight>0.?(n<0.?weighted/weight*(1.+n):mix(weighted/weight,vec3(1.),n)):vec3(.5)):spectral(.5+.5*n);result=vec4(color,1.);}
  #endif
 }`;
-const shade=`#version 300 es
-precision highp float;
-precision highp int;
-uniform highp sampler2D domains;
-uniform float softening;
-uniform bool hard;
-out vec4 result;
-${domainRead}
-const vec3 background=vec3(5.,9.,25.)/255.;
-vec3 colorOf(vec4 s){uint c=uint(s.y);return vec3(float((c>>16u)&255u),float((c>>8u)&255u),float(c&255u))/255.;}
-void main(){
- ivec2 p=ivec2(gl_FragCoord.xy);vec4 c=readDomain(p);
- if(c.x==0.){result=vec4(background,1.);return;}
- vec4 n[4];n[0]=readDomain(p+ivec2(-1,0));n[1]=readDomain(p+ivec2(1,0));n[2]=readDomain(p+ivec2(0,1));n[3]=readDomain(p+ivec2(0,-1));
- vec3 adjacent=vec3(0.),color=colorOf(c);float count=0.;float phases[4];
- for(int i=0;i<4;i++){phases[i]=n[i].x==c.x?n[i].z:c.z;if(n[i].x>0.&&n[i].x!=c.x){adjacent+=colorOf(n[i]);count+=1.;}}
- if(count>0.)color=mix(color,adjacent/count,count*softening/4.);
- float gradient=(abs(phases[1]-phases[0])+abs(phases[3]-phases[2]))*.35;
- float u=gradient==0.?(c.z>=0.?1.:0.):clamp(.5+c.z/gradient,0.,1.);
- result=vec4(mix(background,color,hard?u*u*(3.-2.*u):clamp(c.z,0.,1.)),1.);
-}`;
-
 type Targets={ownership:WebGLProgram;cleanup:WebGLProgram;shade:WebGLProgram;raw:WebGLFramebuffer;resolved:WebGLFramebuffer};
 export class WorkshopPressureGpu {
  readonly canvas=document.createElement('canvas');
@@ -149,15 +125,15 @@ export class WorkshopPressureGpu {
  private makeTexture(unit:number){const gl=this.gl,t=gl.createTexture();if(!t)throw Error('Texture allocation failed');this.textures.push(t);gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);configureNearestTexture(gl,gl.TEXTURE_2D);return t;}
  private makeTarget(unit:number){
   const gl=this.gl,t=this.makeTexture(unit),fb=gl.createFramebuffer();if(!fb)throw Error('Framebuffer allocation failed');this.framebuffers.push(fb);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,this.size,this.size,0,gl.RGBA,gl.FLOAT,null);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.size,this.size,0,gl.RGBA,gl.HALF_FLOAT,null);
   gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
   if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Pressure Domains framebuffer unavailable');
   gl.clearBufferfv(gl.COLOR,0,new Float32Array([0,0,-1,0]));return fb;
  }
  private prepareTargets(){
   if(this.targets)return this.targets;const gl=this.gl;
-  if(!gl.getExtension('EXT_color_buffer_float'))throw Error('Pressure Domains requires renderable float textures');
-  try{this.targets={ownership:this.makeProgram(fragment.replace('#version 300 es','#version 300 es\\n#define DOMAINS')),cleanup:this.makeProgram(domainCleanupFragment),shade:this.makeProgram(shade),raw:this.makeTarget(2),resolved:this.makeTarget(3)};return this.targets;}
+  if(!gl.getExtension('EXT_color_buffer_float')&&!gl.getExtension('EXT_color_buffer_half_float'))throw Error('Pressure Domains requires renderable half-float textures');
+  try{this.targets={ownership:this.makeProgram(fragment.replace('#version 300 es','#version 300 es\\n#define DOMAINS')),cleanup:this.makeProgram(domainCleanupFragment),shade:this.makeProgram(domainShadeFragment),raw:this.makeTarget(2),resolved:this.makeTarget(3)};this.makeTexture(4);return this.targets;}
   finally{gl.bindFramebuffer(gl.FRAMEBUFFER,null);}
  }
  render(layers:PressureGpuLayer[],p:DspParameters,elapsed:number,delayScale:number,pulseEnvelope:number){
@@ -169,15 +145,16 @@ export class WorkshopPressureGpu {
   if(height>gl.getParameter(gl.MAX_TEXTURE_SIZE))return false;
   if(this.atlas.length!==height*this.atlasWidth*4)this.atlas=new Float32Array(height*this.atlasWidth*4);
   const metadata=new Float32Array(Math.max(1,count)*20);let cursor=0;
+  const emissionColor=domains?emissionFrequencyColorIndex:emissionFrequencyColor;
   layers.forEach((l,i)=>{
    const base=i*20,osc=l.current,mic=l.microphone;
    metadata.set(l.geometry,base);
-   metadata.set([Number(!!mic),cursor,mic?mic.samples.length/2:osc?.history.length??0,l.color],base+4);
+   metadata.set([Number(!!mic),cursor,mic?mic.samples.length/2:osc?.history.length??0,domains?1024+i:l.color],base+4);
    if(osc){
     metadata.set([osc.frequency,wrapPhase(osc.phase+2*Math.PI*osc.frequency*(elapsed-osc.alignment)),osc.amplitude,waveformCode(osc.waveform)],base+8);
-    metadata.set([osc.attack,emissionFrequencyColor(osc.emittedHz),0,0],base+12);
+    metadata.set([osc.attack,emissionColor(osc.emittedHz),0,0],base+12);
     for(const e of osc.history){
-     this.atlas.set([e.time-elapsed,e.frequency,e.amplitude,wrapPhase(e.phase-2*Math.PI*e.frequency*osc.alignment),waveformCode(e.waveform),e.onsetTime-elapsed,e.onsetDuration,emissionFrequencyColor(e.emittedHz)],cursor*4);cursor+=2;
+     this.atlas.set([e.time-elapsed,e.frequency,e.amplitude,wrapPhase(e.phase-2*Math.PI*e.frequency*osc.alignment),waveformCode(e.waveform),e.onsetTime-elapsed,e.onsetDuration,emissionColor(e.emittedHz)],cursor*4);cursor+=2;
     }
    }else if(mic){
     metadata.set([0,0,mic.rate,mic.firstOffset],base+12);metadata[base+16]=mic.level;
@@ -193,10 +170,14 @@ export class WorkshopPressureGpu {
   for(const [key,value] of Object.entries(ints))gl.uniform1i(gl.getUniformLocation(program,key),value);
   for(const [key,value] of Object.entries({delayScale,gain:Math.pow(10,p.exposure/40),pulse:pulseEnvelope*p.rmsPulseDepth,colorPulse:p.rmsLuminosity?pulseEnvelope*p.colorPulseDepth:0,persistence:p.pressureDomainPersistence/100}))gl.uniform1f(gl.getUniformLocation(program,key),value);
   if(domains){
+   const palette=new Uint8Array((1024+count)*4);
+   const writeColor=(i:number,color:number)=>{palette[i*4]=color>>16;palette[i*4+1]=color>>8&255;palette[i*4+2]=color&255;palette[i*4+3]=255;};
+   emissionFrequencyColorLut.forEach((color,i)=>writeColor(i,color));layers.forEach((layer,i)=>writeColor(1024+i,layer.color));
+   gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,this.textures[4]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,1024+count,1,0,gl.RGBA,gl.UNSIGNED_BYTE,palette);
    const keys=layers.map(l=>l.key);this.layerMap.fill(-1);this.layerMap.set(remapDomainOwners(this.priorKeys,keys));this.priorKeys=keys;gl.uniform4iv(gl.getUniformLocation(program,'previousLayerMap[0]'),this.layerMap);
    gl.bindFramebuffer(gl.FRAMEBUFFER,domains.raw);gl.drawArrays(gl.TRIANGLES,0,3);
    gl.bindFramebuffer(gl.FRAMEBUFFER,domains.resolved);gl.useProgram(domains.cleanup);gl.uniform1i(gl.getUniformLocation(domains.cleanup,'domains'),2);gl.uniform1i(gl.getUniformLocation(domains.cleanup,'cleanupEnabled'),Number(p.pressureDomainCleanup));gl.drawArrays(gl.TRIANGLES,0,3);
-   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(domains.shade);gl.uniform1i(gl.getUniformLocation(domains.shade,'domains'),3);gl.uniform1i(gl.getUniformLocation(domains.shade,'hard'),Number(p.pressureTone==='zero-crossing'));gl.uniform1f(gl.getUniformLocation(domains.shade,'softening'),p.pressureDomainSoftening/100);gl.drawArrays(gl.TRIANGLES,0,3);
+   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(domains.shade);gl.uniform1i(gl.getUniformLocation(domains.shade,'domains'),3);gl.uniform1i(gl.getUniformLocation(domains.shade,'palette'),4);gl.uniform1i(gl.getUniformLocation(domains.shade,'hard'),Number(p.pressureTone==='zero-crossing'));gl.uniform1f(gl.getUniformLocation(domains.shade,'softening'),p.pressureDomainSoftening/100);gl.drawArrays(gl.TRIANGLES,0,3);
   }else{this.priorKeys=[];gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.drawArrays(gl.TRIANGLES,0,3);}
   return gl.getError()===gl.NO_ERROR&&!gl.isContextLost();
  }

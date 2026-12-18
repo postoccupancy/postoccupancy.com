@@ -696,7 +696,7 @@ test('DSP domain ownership follows the surviving identity after index changes',a
 });
 
 test('DSP GPU renders all pressure compositions and supports a high raster',async({page})=>{
- const support=await page.evaluate(()=>{const gl=document.createElement('canvas').getContext('webgl2');const float=!!gl?.getExtension('EXT_color_buffer_float');gl?.getExtension('WEBGL_lose_context')?.loseContext();return {webgl:!!gl,float};});
+ const support=await page.evaluate(()=>{const gl=document.createElement('canvas').getContext('webgl2');const float=!!(gl?.getExtension('EXT_color_buffer_float')||gl?.getExtension('EXT_color_buffer_half_float'));gl?.getExtension('WEBGL_lose_context')?.loseContext();return {webgl:!!gl,float};});
  test.skip(!support.webgl,'WebGL2 unavailable in this browser');
  await installAudioMock(page);
  const settings={...baseParameters,mode:'pressure' as const,rasterResolution:360,oscillators:[{...oscillator('oscillator-1',220),waveform:'triangle' as const}, {...oscillator('oscillator-2',330,90),waveform:'sawtooth' as const}]};

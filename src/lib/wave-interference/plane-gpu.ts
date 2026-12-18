@@ -1,4 +1,4 @@
-import { createFieldContext, createFullscreenProgram, configureNearestTexture, domainRead, domainCleanupFragment, remapDomainOwners } from '../rendering/webgl-field';
+import { createFieldContext, createFullscreenProgram, configureNearestTexture, domainShadeFragment, domainCleanupFragment, remapDomainOwners } from '../rendering/webgl-field';
 // GPU pressure renderer. Color Domains uses three passes with persistent cleaned ownership.
 type Geometry={ownerKey:object;indices:Uint16Array;fractions:Float32Array;lookupAmp:Float32Array;lookupAttack:Float32Array;lookupPhase:Float32Array;lookupWaveNumber:Float32Array;lookupColorPosition?:Float32Array;phaseDistance:number;frontDistance?:number;sourceX:number;sourceY:number;dx:number;dy:number;radius:number;radial:boolean;circle:boolean};
 const fragment=`#version 300 es
@@ -89,41 +89,6 @@ void main(){
 
  // GPU storage uses half-float RGBA: exact owner and palette index, signed
  // carrier phase, and attack envelope. Nothing is read back to the CPU.
-const shadeFragment=`#version 300 es
-precision highp float;
-precision highp int;
-uniform highp sampler2D domains;
-uniform highp sampler2D palette;
-out vec4 result;
-${domainRead}
-const vec3 background=vec3(5.,9.,25.)/255.;
-vec3 domainColor(vec4 sampleData){
- vec3 color=texelFetch(palette,ivec2(int(sampleData.y),0),0).rgb;
- return floor(mix(background,color,sampleData.w)*255.+.5)/255.;
-}
-void main(){
- ivec2 p=ivec2(gl_FragCoord.xy);
- vec4 center=readDomain(p);
- if(center.x==0.){result=vec4(background,1.);return;}
- vec4 neighbors[4];
- neighbors[0]=readDomain(p+ivec2(-1,0));
- neighbors[1]=readDomain(p+ivec2(1,0));
- neighbors[2]=readDomain(p+ivec2(0,1));
- neighbors[3]=readDomain(p+ivec2(0,-1));
- vec3 color=domainColor(center),adjacent=vec3(0.);
- float count=0.;
- float phases[4];
- for(int i=0;i<4;i++){
-  vec4 n=neighbors[i];
-  phases[i]=n.x==center.x?n.z:center.z;
-  if(n.x>0.&&n.x!=center.x){adjacent+=domainColor(n);count+=1.;}
- }
- if(count>0.)color=mix(color,adjacent/count,min(.22,count*.055));
- float gradient=(abs(phases[1]-phases[0])+abs(phases[3]-phases[2]))*.35;
- float unit=gradient<1e-7?(center.z>=0.?1.:0.):clamp(.5+center.z/gradient,0.,1.);
- result=vec4(mix(background,color,unit*unit*(3.-2.*unit)),1.);
-}`;
-
 type DomainTargets={
  ownership:WebGLProgram;clean:WebGLProgram;shade:WebGLProgram;
  raw:WebGLTexture;resolved:WebGLTexture;
@@ -159,7 +124,7 @@ export class PlaneGpu {
  try{
  const program=(code:string)=>{const p=this.createProgram(code);programs.push(p);return p;};
  const ownership=program(fragment.replace('#version 300 es','#version 300 es\n#define DOMAINS'));
- const clean=program(domainCleanupFragment),shade=program(shadeFragment);
+ const clean=program(domainCleanupFragment),shade=program(domainShadeFragment);
  const target=(unit:number)=>{
  const tex=gl.createTexture()!,fb=gl.createFramebuffer()!;textures.push(tex);framebuffers.push(fb);
  gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,tex);
@@ -173,7 +138,7 @@ export class PlaneGpu {
  const raw=target(3),resolved=target(4);
  gl.useProgram(ownership);['geometry','history','palette'].forEach((n,i)=>gl.uniform1i(gl.getUniformLocation(ownership,n),i));gl.uniform1i(gl.getUniformLocation(ownership,'previousDomains'),4);
  gl.useProgram(clean);gl.uniform1i(gl.getUniformLocation(clean,'domains'),3);gl.uniform1i(gl.getUniformLocation(clean,'cleanupEnabled'),1);
- gl.useProgram(shade);gl.uniform1i(gl.getUniformLocation(shade,'domains'),4);gl.uniform1i(gl.getUniformLocation(shade,'palette'),2);
+ gl.useProgram(shade);gl.uniform1i(gl.getUniformLocation(shade,'domains'),4);gl.uniform1i(gl.getUniformLocation(shade,'palette'),2);gl.uniform1i(gl.getUniformLocation(shade,'hard'),1);gl.uniform1f(gl.getUniformLocation(shade,'softening'),.22);
  this.domainTargets={ownership,clean,shade,raw:raw.tex,resolved:resolved.tex,rawFramebuffer:raw.fb,resolvedFramebuffer:resolved.fb};
  return this.domainTargets;
  }catch(error){programs.forEach(p=>gl.deleteProgram(p));textures.forEach(t=>gl.deleteTexture(t));framebuffers.forEach(f=>gl.deleteFramebuffer(f));throw error;}

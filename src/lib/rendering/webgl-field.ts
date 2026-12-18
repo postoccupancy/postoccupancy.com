@@ -59,3 +59,40 @@ void main(){
 
 /** Keep a display-independent 60 Hz deadline without accumulating missed frames. */
 export function nextFrameDeadline(now:number,previous:number,fps=60){const period=1000/fps;return previous&&now-previous<period?previous+period:now+period;}
+export const domainShadeFragment=`#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D domains;
+uniform highp sampler2D palette;
+uniform bool hard;
+uniform float softening;
+out vec4 result;
+${domainRead}
+const vec3 background=vec3(5.,9.,25.)/255.;
+vec3 domainColor(vec4 sampleData){
+ vec3 color=texelFetch(palette,ivec2(int(sampleData.y),0),0).rgb;
+ return floor(mix(background,color,sampleData.w)*255.+.5)/255.;
+}
+void main(){
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ vec4 center=readDomain(p);
+ if(center.x==0.){result=vec4(background,1.);return;}
+ vec4 neighbors[4];
+ neighbors[0]=readDomain(p+ivec2(-1,0));
+ neighbors[1]=readDomain(p+ivec2(1,0));
+ neighbors[2]=readDomain(p+ivec2(0,1));
+ neighbors[3]=readDomain(p+ivec2(0,-1));
+ vec3 color=domainColor(center),adjacent=vec3(0.);
+ float count=0.;
+ float phases[4];
+ for(int i=0;i<4;i++){
+  vec4 n=neighbors[i];
+  phases[i]=n.x==center.x?n.z:center.z;
+  if(n.x>0.&&n.x!=center.x){adjacent+=domainColor(n);count+=1.;}
+ }
+ if(count>0.)color=mix(color,adjacent/count,count*softening/4.);
+ float gradient=(abs(phases[1]-phases[0])+abs(phases[3]-phases[2]))*.35;
+ float unit=gradient<1e-7?(center.z>=0.?1.:0.):clamp(.5+center.z/gradient,0.,1.);
+ result=vec4(mix(background,color,hard?unit*unit*(3.-2.*unit):clamp(center.z,0.,1.)),1.);
+}`;
+
