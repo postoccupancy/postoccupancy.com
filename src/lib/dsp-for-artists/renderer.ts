@@ -1,6 +1,6 @@
 import { nextFrameDeadline } from '../rendering/webgl-field';
 import { WorkshopPressureGpu, type PressureGpuLayer } from './pressure-gpu';
-import { cpuPlaneResolution } from '../plane-resolution';
+import { AdaptivePlaneResolution, cpuPlaneResolution, validatePlaneResolution } from '../plane-resolution';
 import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond } from './pressure-motion';
 import { emissionFrequencyColor, PressureDomains, zeroCrossingCoverage } from './pressure-domains';
 import { PressureHistory, emissionAmplitude } from './pressure-history';
@@ -108,7 +108,6 @@ class SpectralState {
 const SOUND_SPEED_METERS_PER_SECOND=soundSpeedMetersPerSecond;
 const PLANE_SPATIAL_SCALE_METERS=referenceFieldMeters;
 const PLANE_PLAYBACK_RATE=pressureClockRate;
-const PRESSURE_RASTER_LIMIT = 360;
 const VIRTUAL_LISTENER={x:.25,y:.15};
 type PhysicalSource=({kind:'oscillator';oscillator:DspOscillator; emittedHz:number; alignmentOffset?: number; onsetGain?: number}|{kind:'microphone';id:string;influence:number;history?:MicHistory})&{direction:number;index:number;count:number};
 
@@ -286,6 +285,7 @@ class PlaneState {
   private lastRangeTime=-Infinity;
   get actualRaster(){return this.backend==='webgl'&&this.gpu?this.gpu.canvas.width:this.canvas.width;}
   canGpu(parameters:DspParameters){return !this.forceCpu&&!this.gpuFailed&&!(parameters.pressureComposition==='domains'&&this.gpuDomainsFailed);}
+  retryAutoGpu(parameters:DspParameters){if(parameters.pressureComposition==='domains')this.gpuDomainsFailed=false;else this.gpuFailed=false;}
   destroy(){this.gpu?.destroy();this.gpu=null;this.canvas.width=this.canvas.height=0;}
 
   constructor(){this.canvas.width=this.size;this.canvas.height=this.size;this.context=this.canvas.getContext('2d',{alpha:false})!;}
@@ -986,6 +986,10 @@ export class WorkshopRenderer implements DspRendererContract {
   private lastPressureDraw=0;
   private nextPressureFrame=0;
   private pressureRenderCount=0;
+  private autoGpu=new AdaptivePlaneResolution(2160,720,1000/60,true);
+  private autoDomains=new AdaptivePlaneResolution(2160,720,1000/60,true);
+  private autoCpu=new AdaptivePlaneResolution(720,360,1000/60,false);
+  private queryResolution=typeof window!=='undefined'?validatePlaneResolution(Number(new URLSearchParams(window.location.search).get('resolution'))):0;
 
   constructor(private canvas:HTMLCanvasElement,parameters:DspParameters,private presentation=false){this.parameters=parameters;this.context=canvas.getContext('2d',{alpha:false})!;}
   setParameters(parameters:DspParameters){
@@ -1080,6 +1084,9 @@ export class WorkshopRenderer implements DspRendererContract {
         : origin&&!refreshWaveform ? origin.time+(now-origin.now)/1000*PLANE_PLAYBACK_RATE : sampleTime;
       const started=performance.now();
       const inlineSlice=refreshWaveform&&!animatedPressure;
+      const gpuAttempt=this.plane.canGpu(p);
+      const adaptive=!(p.rasterResolution||this.queryResolution);
+      const gpuAuto=p.pressureComposition==='domains'?this.autoDomains:this.autoGpu;
       this.renderPressure(p, size, waveformHeight, fieldTime, false, inlineSlice);
       this.canvas.dataset.pressureFieldMs=(performance.now()-started).toFixed(2);
       if(inlineSlice)this.recordWaveform(now,performance.now()-started);
@@ -1093,7 +1100,12 @@ export class WorkshopRenderer implements DspRendererContract {
       this.canvas.dataset.planeGpuError=this.plane.gpuError;
       const actualRaster=`${this.plane.actualRaster}x${this.plane.actualRaster}`;if(this.canvas.dataset.internalRaster!==actualRaster)this.canvas.dataset.internalRaster=actualRaster;
       this.canvas.dataset.planeRangeScope=this.plane.backend==='webgl'?'sampled':'full';
-      this.canvas.dataset.renderMs=(performance.now()-started).toFixed(2);
+      const renderMs=performance.now()-started;
+      this.canvas.dataset.renderMs=renderMs.toFixed(2);
+      if(adaptive&&!document.hidden){
+        if(gpuAttempt&&this.plane.backend==='cpu'&&this.plane.gpuError&&gpuAuto.reject(now))this.plane.retryAutoGpu(p);
+        else (this.plane.backend==='webgl'?gpuAuto:this.autoCpu).observe(this.plane.actualRaster,now,renderMs,this.lastPressureDraw?now-this.lastPressureDraw:0);
+      }
       this.canvas.dataset.presentationFrameIntervalMs=this.lastPressureDraw?(now-this.lastPressureDraw).toFixed(2):'0';
       this.lastPressureDraw=now;this.canvas.dataset.renderCount=String(++this.pressureRenderCount);
       const diagnostics = this.plane.diagnostics();
@@ -1143,7 +1155,7 @@ export class WorkshopRenderer implements DspRendererContract {
     // Render a square large enough to cover the viewport, then crop without stretching.
     const height = Math.max(1, this.height - waveformHeight);
     const side = Math.max(this.width, height);
-    const raster = parameters.rasterResolution ? (this.plane.canGpu(parameters)?parameters.rasterResolution:cpuPlaneResolution(parameters.rasterResolution)) : Math.max(2, Math.round(Math.min(side * this.pixelRatio, PRESSURE_RASTER_LIMIT)));
+    const raster=parameters.mode==='pressure'?size:parameters.rasterResolution?cpuPlaneResolution(parameters.rasterResolution):Math.max(2,Math.round(Math.min(side*this.pixelRatio,360)));
     if(this.canvas.dataset.internalRaster!==`${raster}x${raster}`)this.canvas.dataset.internalRaster=`${raster}x${raster}`;
     this.plane.resize(raster, side / calibration);
     const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '',refreshSlice) : null;
@@ -1285,9 +1297,20 @@ export class WorkshopRenderer implements DspRendererContract {
 
   private waveformHeight(){return (this.presentation ? this.parameters.waveformInPresentation : this.parameters.waveformInSketch) && this.frame?.waveform.length ? Math.max(58,Math.min(86,this.height*.14)) : 0;}
   private rasterSize(waveformHeight: number) {
-    const side = Math.min(this.width, this.height - waveformHeight);
-    const limit = this.parameters.mode === 'pressure' ? PRESSURE_RASTER_LIMIT : 480;
-    const size = this.parameters.mode === 'pressure' && this.parameters.rasterResolution ? (this.plane.canGpu(this.parameters)?this.parameters.rasterResolution:cpuPlaneResolution(this.parameters.rasterResolution)) : Math.max(2, Math.round(Math.min(side * this.pixelRatio, limit)));
+    const height=Math.max(1,this.height-waveformHeight),side=Math.min(this.width,height);
+    let size=Math.max(2,Math.round(Math.min(side*this.pixelRatio,480)));
+    if(this.parameters.mode==='pressure'){
+      const p=this.parameters, fixed=p.rasterResolution||this.queryResolution;
+      this.canvas.dataset.resolutionMode=fixed?'fixed':'auto';
+      const gpu=this.plane.canGpu(p),controller=gpu?(p.pressureComposition==='domains'?this.autoDomains:this.autoGpu):this.autoCpu;
+      if(fixed){
+        if(this.autoGpu.resolution)this.autoGpu.reset();if(this.autoDomains.resolution)this.autoDomains.reset();if(this.autoCpu.resolution)this.autoCpu.reset();
+        size=gpu?fixed:cpuPlaneResolution(fixed);
+      }else {
+        const calibrated=p.pressureScale==='calibrated'&&this.calibration;
+        size=controller.select((calibrated?Math.max(this.width,height):side)*this.pixelRatio,performance.now());
+      }
+    }
     if(this.canvas.dataset.internalRaster!==`${size}x${size}`)this.canvas.dataset.internalRaster=`${size}x${size}`;
     return size;
   }
