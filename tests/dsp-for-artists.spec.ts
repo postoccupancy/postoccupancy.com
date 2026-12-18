@@ -770,3 +770,29 @@ test('DSP maximum benchmark fixture loads nine oscillators without persisting le
  await expect(page.getByRole('button',{name:'Run 60s benchmark'})).toBeVisible();
  expect(await page.evaluate(()=>sessionStorage.getItem('dsp-for-artists:v6:lessons'))).toBeNull();
 });
+
+
+test('DSP domain shader starts with two real GLSL directive lines',async()=>{
+ const {pressureDomainFragmentSource}=await import('../src/lib/dsp-for-artists/pressure-gpu');
+ expect(pressureDomainFragmentSource().split('\n').slice(0,2)).toEqual(['#version 300 es','#define DOMAINS']);
+});
+
+test.describe('DSP maximum GPU fixture',()=>{
+ test.use({launchOptions:{args:['--enable-unsafe-swiftshader']}});
+ test('nine-source Color Domains initializes without a CPU fallback',async({page})=>{
+  const supported=await page.evaluate(()=>{
+   const gl=document.createElement('canvas').getContext('webgl2');
+   if(!gl)return false;
+   const supported=Boolean(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'));
+   gl.getExtension('WEBGL_lose_context')?.loseContext();return supported;
+  });
+  test.skip(!supported,'WebGL2 renderable half-float textures unavailable');
+  await installAudioMock(page);
+  await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=webgl&resolution=360&benchmark=1&load=maximum');
+  const canvas=page.locator('canvas');
+  await expect(canvas).toHaveAttribute('data-plane-retained-layers','9',{timeout:15000});
+  await expect(canvas).toHaveAttribute('data-plane-domain-backend','webgl-three-pass',{timeout:15000});
+  await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+  await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
+ });
+});

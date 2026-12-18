@@ -309,3 +309,14 @@ test('adaptive plane resolution follows display demand and sustained headroom, n
  for(let now=50;now<=8000;now+=50)cpu.observe(cpu.resolution,now,3,50);
  expect(cpu.resolution).toBe(540);
 });
+
+
+test('maximum Wave benchmark URL initializes the complete fixture without a click',async({page})=>{
+ await page.routeWebSocket('wss://rf.postoccupancy.com',()=>{});
+ await page.goto('/instruments/wave-interference/diagnostics?renderer=cpu&resolution=360&benchmark=1&load=maximum&snapshot=1');
+ const canvas=page.getByLabel('Synthetic wave visualization');
+ await expect(canvas).toHaveAttribute('data-plane-retained-layers','8',{timeout:15000});
+ await expect(canvas).toHaveAttribute('data-pressure-composition','colorEdge');
+ await expect(canvas).toHaveAttribute('data-wave-front-mode','precise');
+ await expect(page.getByLabel('Test',{exact:true})).toHaveValue('continuous');
+});

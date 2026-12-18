@@ -27,16 +27,31 @@ export function WaveDiagnostics() {
   const [rampSeconds, setRampSeconds] = useState(rampDuration);
   const [restart, setRestart] = useState(0);
   const [benchmark, setBenchmark] = useState(false);
+  const [ready, setReady] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const statusRef = useRef<HTMLOutputElement>(null);
 
   useEffect(()=>{
     let cancelled=false;
-    queueMicrotask(()=>{if(!cancelled)setBenchmark(new URLSearchParams(window.location.search).get('benchmark')==='1')});
+    queueMicrotask(()=>{
+      if(cancelled)return;
+      const query=new URLSearchParams(window.location.search);
+      const enabled=query.get('benchmark')==='1';
+      setBenchmark(enabled);
+      if(enabled&&query.get('load')==='maximum'){
+        setMode('continuous');
+        setSourceCount(8);
+        setFrontMode('precise');
+        setFrequency(110);
+        setBlend('colorEdge');
+      }
+      setReady(true);
+    });
     return ()=>{cancelled=true};
   },[]);
 
   useEffect(() => {
+    if(!ready)return;
     const canvas = canvasRef.current!;
     const renderer = new WaveInterferenceRenderer(canvas, {...state, blend, layers: sourceCount, arrangement: sourceCount>2?'circle':'line', circleRadius:160, xSpacing: sourceCount===2?160:0, smoothOnset: mode === 'ramp'}, frontMode, rampSeconds);
     const source = {
@@ -83,7 +98,7 @@ export function WaveDiagnostics() {
       observer.disconnect();
       renderer.destroy();
     };
-  }, [mode, frequency, frontMode, rampSeconds, restart, blend, sourceCount]);
+  }, [ready, mode, frequency, frontMode, rampSeconds, restart, blend, sourceCount]);
 
   function selectResolution(resolution: number) {
     const url = new URL(window.location.href);
@@ -141,7 +156,7 @@ export function WaveDiagnostics() {
               {[.05, .1, .25, .5, 1].map(seconds => <option key={seconds} value={seconds}>{seconds * 1000} ms</option>)}
             </select>
           </label>}
-          <Button size="small" onClick={()=>{setMode('continuous');setSourceCount(8);setFrontMode('precise');setFrequency(110);setBlend('colorEdge');setRestart(value=>value+1)}}>Maximum load</Button>
+          <Button size="small" disabled={!ready} onClick={()=>{setMode('continuous');setSourceCount(8);setFrontMode('precise');setFrequency(110);setBlend('colorEdge');setRestart(value=>value+1)}}>Maximum load</Button>
           <Button variant="contained" onClick={() => setRestart(value => value + 1)}>Restart wave</Button>
         </Box>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: .5 }}>

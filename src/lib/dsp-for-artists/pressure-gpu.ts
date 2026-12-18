@@ -102,6 +102,11 @@ void main(){
  else{vec3 color=colorMode==0?vec3(.5+.5*n):colorMode==2?(weight>0.?(n<0.?weighted/weight*(1.+n):mix(weighted/weight,vec3(1.),n)):vec3(.5)):spectral(.5+.5*n);result=vec4(color,1.);}
  #endif
 }`;
+/** Keep the GLSL version directive on its own physical line. */
+export function pressureDomainFragmentSource(){
+ return fragment.replace('#version 300 es',`#version 300 es
+#define DOMAINS`);
+}
 type Targets={ownership:WebGLProgram;cleanup:WebGLProgram;shade:WebGLProgram;raw:WebGLFramebuffer;resolved:WebGLFramebuffer};
 export class WorkshopPressureGpu {
  readonly canvas=document.createElement('canvas');
@@ -133,7 +138,7 @@ export class WorkshopPressureGpu {
  private prepareTargets(){
   if(this.targets)return this.targets;const gl=this.gl;
   if(!gl.getExtension('EXT_color_buffer_float')&&!gl.getExtension('EXT_color_buffer_half_float'))throw Error('Pressure Domains requires renderable half-float textures');
-  try{this.targets={ownership:this.makeProgram(fragment.replace('#version 300 es','#version 300 es\\n#define DOMAINS')),cleanup:this.makeProgram(domainCleanupFragment),shade:this.makeProgram(domainShadeFragment),raw:this.makeTarget(2),resolved:this.makeTarget(3)};this.makeTexture(4);return this.targets;}
+  try{this.targets={ownership:this.makeProgram(pressureDomainFragmentSource()),cleanup:this.makeProgram(domainCleanupFragment),shade:this.makeProgram(domainShadeFragment),raw:this.makeTarget(2),resolved:this.makeTarget(3)};this.makeTexture(4);return this.targets;}
   finally{gl.bindFramebuffer(gl.FRAMEBUFFER,null);}
  }
  render(layers:PressureGpuLayer[],p:DspParameters,elapsed:number,delayScale:number,pulseEnvelope:number){
