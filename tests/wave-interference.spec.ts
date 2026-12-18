@@ -51,3 +51,24 @@ test('Electric Sea reports voice counts while preserving the shared FFT represen
 test('Electric Sea substitutes Maximum Voices without changing manual FFT geometry settings',async({page})=>{let socket!:WebSocketRoute;await page.routeWebSocket('wss://rf.postoccupancy.com',ws=>{socket=ws});await page.goto('/instruments/wave-interference');const select=async(label:string,option:string)=>{await page.getByRole('combobox',{name:label,exact:true}).click();await page.getByRole('option',{name:option,exact:true}).click()},canvas=page.getByLabel('Wave Interference visualization');await select('Input','Audio Input');await select('Visualization','FFT');await page.getByRole('slider',{name:'Angle offset'}).fill('0');await select('Wave geometry','Lines');await select('Source arrangement','Circle');await page.getByRole('slider',{name:'Circle radius'}).fill('300');await page.getByRole('slider',{name:'Number of layers'}).fill('4');await expect(canvas).toHaveAttribute('data-layer-directions','0,90,180,270');await select('Input','Electric Sea');await page.getByRole('slider',{name:'Maximum Voices'}).fill('4');socket.send(JSON.stringify({type:'resident_voices',device:'osc/test/value',ready:true,voices:[{id:1,active:true,frequencyHz:.05,confidence:.9},{id:2,active:true,frequencyHz:.1,confidence:.8}]}));await expect(page.getByRole('status')).toContainText('2 available · 2 visualized');await expect(canvas).toHaveAttribute('data-environmental-layer-count','4');await expect(canvas).toHaveAttribute('data-layer-directions','0,90,180,270');await expect(page.getByRole('slider',{name:'Circle radius'})).toHaveAttribute('aria-valuenow','300');await select('Input','Audio Input');await expect(page.getByRole('slider',{name:'Number of layers'})).toHaveAttribute('aria-valuenow','4');await expect(page.getByRole('slider',{name:'Circle radius'})).toHaveAttribute('aria-valuenow','300');await expect(canvas).toHaveAttribute('data-layer-directions','0,90,180,270')});
 
 test('presentation receives state and analysis without opening audio, MIDI, or waveform space',async({page})=>{await installMocks(page);await page.goto('/instruments/wave-interference');const popupPromise=page.waitForEvent('popup');await page.getByRole('button',{name:'Presentation'}).click();const popup=await popupPromise,canvas=popup.getByLabel('Wave Interference visualization');await expect(page.getByRole('status').filter({hasText:'Preview paused while presentation is active'})).toHaveText('Preview paused while presentation is active');await expect(canvas).toBeVisible();await expect(popup.getByText(/Waiting for Wave Interference/)).toHaveCount(0);await expect(canvas).toHaveAttribute('data-waveform-reserved','false');expect(await popup.evaluate(()=>typeof navigator.requestMIDIAccess)).toBe('function');expect(await page.evaluate(()=>(window as typeof window&{__waveMetrics:{contexts:number}}).__waveMetrics.contexts)).toBe(0);await popup.reload();await expect(page.getByRole('status').filter({hasText:'Preview paused while presentation is active'})).toHaveText('Preview paused while presentation is active');await popup.close();await expect(page.getByRole('status').filter({hasText:'Preview paused while presentation is active'})).toHaveCount(0,{timeout:6000})});
+
+test('synthetic wave diagnostics restart and change source without opening audio', async ({page}) => {
+  await installMocks(page);
+  await page.routeWebSocket('wss://rf.postoccupancy.com', () => {});
+  await page.goto('/instruments/wave-interference/diagnostics?renderer=cpu&frames=60');
+  const canvas = page.getByLabel('Synthetic wave visualization');
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toHaveAttribute('data-plane-backend', 'cpu');
+  await expect(canvas).toHaveAttribute('data-active-source-frequencies', 'diagnostic:1:440.000');
+  await page.getByLabel('Test', {exact: true}).selectOption('continuous');
+  await expect.poll(async () => Number(await canvas.getAttribute('data-plane-simulation-seconds'))).toBeGreaterThanOrEqual(15);
+  await page.getByLabel('Frequency', {exact: true}).selectOption('1500');
+  await expect(canvas).toHaveAttribute('data-active-source-frequencies', 'diagnostic:1:1500.000');
+  await page.getByLabel('Test', {exact: true}).selectOption('ramp');
+  await expect.poll(async () => Number(await canvas.getAttribute('data-plane-simulation-seconds'))).toBeGreaterThan(1);
+  await expect(canvas).toHaveAttribute('data-active-visual-amplitudes', 'diagnostic:1:1.000');
+  await page.getByRole('button', {name: 'Restart wave'}).click();
+  await expect.poll(async () => Number(await canvas.getAttribute('data-plane-simulation-seconds'))).toBeLessThan(1);
+  const metrics = await page.evaluate(() => (window as typeof window & {__waveMetrics: {contexts: number; streams: number}}).__waveMetrics);
+  expect(metrics).toMatchObject({contexts: 0, streams: 0});
+});
