@@ -41,7 +41,7 @@ export function DspCourseProvider({children}:{children:ReactNode}){
  },[engine,getLiveParameters,inputMode,ready,source]);
  useEffect(()=>{if(!ready)return;const slug=activeLesson.current;if(slug){states.current[slug]=manualParameters;if(!benchmarkFixture.current)sessionStorage.setItem(STORAGE,JSON.stringify(states.current))}},[manualParameters,ready]);
  useEffect(()=>engine.subscribe(frame=>channelRef.current?.postMessage({type:'analysis',frame})),[engine]);useEffect(()=>engine.subscribeStatus(next=>setAudioStatus(current=>current.state===next.state&&current.source===next.source&&current.message===next.message?current:next)),[engine]);
- useEffect(()=>{if(!ready)return;engine.startPreview();const resume=()=>{void engine.start().catch(()=>{});window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)};window.addEventListener('click',resume);window.addEventListener('keydown',resume);return()=>{window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)}},[engine,ready]);
+ useEffect(()=>{if(!ready)return;engine.startPreview();if(benchmarkFixture.current&&new URLSearchParams(location.search).get('gpuSuite')==='1')return;const resume=()=>{void engine.start().catch(()=>{});window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)};window.addEventListener('click',resume);window.addEventListener('keydown',resume);return()=>{window.removeEventListener('click',resume);window.removeEventListener('keydown',resume)}},[engine,ready]);
  const disposalTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
  useEffect(()=>{
    if(disposalTimer.current!==null){
