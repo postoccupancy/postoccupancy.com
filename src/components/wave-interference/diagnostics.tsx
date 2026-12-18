@@ -19,6 +19,7 @@ const rampDuration = 1;
 export function WaveDiagnostics() {
   const [mode, setMode] = useState<Mode>('abrupt');
   const [frequency, setFrequency] = useState(440);
+  const [sourceCount, setSourceCount] = useState(1);
   const [blend, setBlend] = useState<WaveState['blend']>('screen');
   const [frontMode, setFrontMode] = useState<WaveFrontMode>('baseline');
   const [rampSeconds, setRampSeconds] = useState(rampDuration);
@@ -28,13 +29,14 @@ export function WaveDiagnostics() {
 
   useEffect(() => {
     const canvas = canvasRef.current!;
-    const renderer = new WaveInterferenceRenderer(canvas, {...state, blend, smoothOnset: mode === 'ramp'}, frontMode, rampSeconds);
+    const renderer = new WaveInterferenceRenderer(canvas, {...state, blend, layers: sourceCount, xSpacing: sourceCount===2?160:0, smoothOnset: mode === 'ramp'}, frontMode, rampSeconds);
     const source = {
       ...oscillator('diagnostic-1', frequency),
       sourceVoiceKey: 'diagnostic:1', sourceConfidence: 1,
       sourceAmplitude: .18,
     };
-    renderer.setEnvironmentalSources([source], 1);
+    const second = {...source, ...oscillator('diagnostic-2', Math.min(6000,frequency*3.25)), sourceVoiceKey:'diagnostic:2', sourceAmplitude:.18};
+    renderer.setEnvironmentalSources(sourceCount===2?[source,second]:[source], sourceCount);
     // At 24 virtual units/s the 255-unit maximum radial travel is under 11s.
     if (mode === 'continuous') renderer.primeConstantHistory(15);
     const measure = () => {
@@ -45,9 +47,10 @@ export function WaveDiagnostics() {
     const observer = new ResizeObserver(measure);
     observer.observe(canvas);
     let animation = 0, start: number | undefined, lastStatus = -Infinity;
+    const snapshot = new URLSearchParams(window.location.search).get('snapshot')==='1';
     const draw = (now: number) => {
       start ??= now;
-      renderer.render(now);
+      renderer.render(now,snapshot);
       if (now - lastStatus >= 250 && statusRef.current) {
         statusRef.current.textContent = [
           canvas.dataset.planeBackend ?? 'Starting',
@@ -58,7 +61,7 @@ export function WaveDiagnostics() {
         ].filter(Boolean).join(' · ');
         lastStatus = now;
       }
-      animation = requestAnimationFrame(draw);
+      if(!snapshot)animation = requestAnimationFrame(draw);
     };
     animation = requestAnimationFrame(draw);
     return () => {
@@ -66,7 +69,7 @@ export function WaveDiagnostics() {
       observer.disconnect();
       renderer.destroy();
     };
-  }, [mode, frequency, frontMode, rampSeconds, restart, blend]);
+  }, [mode, frequency, frontMode, rampSeconds, restart, blend, sourceCount]);
 
   function selectResolution(resolution: number) {
     const url = new URL(window.location.href);
@@ -82,7 +85,7 @@ export function WaveDiagnostics() {
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <Box sx={{ px: 2, py: 1.5, display: 'flex', flexDirection: 'column', gap: 1 }}>
         <Typography variant="h6">Synthetic wave diagnostics</Typography>
-        <Typography variant="body2">One fixed-frequency source. No audio capture, audio output, or live signal input.</Typography>
+        <Typography variant="body2">Fixed-frequency sources. No audio capture, audio output, or live signal input.</Typography>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
           <label>Test{' '}
             <select value={mode} onChange={event => setMode(event.target.value as Mode)}>
@@ -97,6 +100,12 @@ export function WaveDiagnostics() {
               <option value="multiply">Multiply</option>
               <option value="edge">B&amp;W Edge</option>
               <option value="colorEdge">Color Domains</option>
+            </select>
+          </label>
+          <label>Sources{' '}
+            <select value={sourceCount} onChange={event => setSourceCount(Number(event.target.value))}>
+              <option value={1}>1</option>
+              <option value={2}>2 (overlapping)</option>
             </select>
           </label>
           <label>Frequency{' '}
@@ -127,7 +136,7 @@ export function WaveDiagnostics() {
         </Typography>
       </Box>
       <Box sx={{ flex: 1, minHeight: 0, bgcolor: '#050919' }}>
-        <canvas key={`${mode}:${frequency}:${frontMode}:${rampSeconds}:${restart}:${blend}`} ref={canvasRef} aria-label="Synthetic wave visualization"
+        <canvas key={`${mode}:${frequency}:${frontMode}:${rampSeconds}:${restart}:${blend}:${sourceCount}`} ref={canvasRef} aria-label="Synthetic wave visualization"
           style={{ display: 'block', width: '100%', height: '100%' }} />
       </Box>
     </Box>

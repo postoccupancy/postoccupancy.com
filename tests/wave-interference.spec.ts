@@ -120,11 +120,7 @@ test('Plane Waves resolution selector resizes the CPU raster without remounting 
  await page.getByRole('option',{name:'540 × 540',exact:true}).click();
  await expect(canvas).toHaveAttribute('data-internal-raster','540x540');
  await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
- await expect(page.getByRole('option',{name:'2160 × 2160 (GPU)',exact:true})).toBeDisabled();
- await page.keyboard.press('Escape');
- await page.getByRole('combobox',{name:'Blend',exact:true}).click();
- await page.getByRole('option',{name:'Screen',exact:true}).click();
- await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await expect(page.getByRole('option',{name:'2160 × 2160 (GPU)',exact:true})).toBeEnabled();
  await page.getByRole('option',{name:'2160 × 2160 (GPU)',exact:true}).click();
  await expect(canvas).toHaveAttribute('data-internal-raster','720x720');
  await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
@@ -202,4 +198,43 @@ test('synthetic B&W Edge actually fades the leading wave rather than only toggli
   const gradual=await measure();
   expect(abrupt).toBeLessThan(60);
   expect(gradual).toBeGreaterThan(abrupt+80);
+});
+
+
+test.describe('GPU Color Domains',()=>{
+ test.use({launchOptions:{args:['--enable-unsafe-swiftshader']}});
+ test('matches the CPU ownership and neighborhood shading on a fixed two-source field',async({page})=>{
+  await installMocks(page);
+  await page.routeWebSocket('wss://rf.postoccupancy.com',()=>{});
+  const diagnostics='/instruments/wave-interference/diagnostics?geometry=shader&resolution=360&snapshot=1&renderer=';
+  await page.goto(diagnostics+'webgl');
+  const supported=await page.evaluate(()=>{
+   const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return false;
+   const supported=Boolean(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'));
+   gl.getExtension('WEBGL_lose_context')?.loseContext();return supported;
+  });
+  test.skip(!supported,'WebGL2 renderable half-float textures unavailable');
+  const capture=async(backend:'webgl'|'cpu')=>{
+   await page.goto(diagnostics+backend);
+   await page.getByLabel('Sources',{exact:true}).selectOption('2');
+   await page.getByLabel('Wavefront lookup',{exact:true}).selectOption('precise');
+   await page.getByLabel('Blend',{exact:true}).selectOption('colorEdge');
+   await page.getByLabel('Test',{exact:true}).selectOption('continuous');
+   const canvas=page.getByLabel('Synthetic wave visualization');
+   await expect(canvas).toHaveAttribute('data-plane-domain-backend',backend==='webgl'?'webgl-three-pass':'cpu');
+   await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
+   await expect(canvas).toHaveAttribute('data-plane-retained-layers','2');
+   await expect.poll(async()=>Number(await canvas.getAttribute('data-plane-simulation-seconds'))).toBeGreaterThanOrEqual(15);
+   return canvas.evaluate(node=>{
+    const c=node as HTMLCanvasElement,side=Math.min(c.width,c.height),pixels=c.getContext('2d')!.getImageData(Math.floor((c.width-side)/2),Math.floor((c.height-side)/2),side,side).data;
+    const samples:number[]=[];for(let y=1;y<side;y+=4)for(let x=1;x<side;x+=4){const i=(y*side+x)*4;samples.push(pixels[i],pixels[i+1],pixels[i+2]);}return samples;
+   });
+  };
+  const gpu=await capture('webgl'),cpu=await capture('cpu');
+  expect(gpu.length).toBe(cpu.length);expect(gpu.length).toBeGreaterThan(1000);
+  const chromatic=(pixels:number[])=>{let count=0;for(let i=0;i<pixels.length;i+=3)if(Math.max(pixels[i],pixels[i+1],pixels[i+2])-Math.min(pixels[i],pixels[i+1],pixels[i+2])>50)count++;return count;};
+  expect(chromatic(gpu)).toBeGreaterThan(100);expect(chromatic(cpu)).toBeGreaterThan(100);
+  const mean=gpu.reduce((sum,value,i)=>sum+Math.abs(value-cpu[i]),0)/gpu.length;
+  expect(mean).toBeLessThan(3);
+ });
 });
