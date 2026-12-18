@@ -138,11 +138,12 @@ export class WorkshopPressureGpu {
  }
  render(layers:PressureGpuLayer[],p:DspParameters,elapsed:number,delayScale:number,pulseEnvelope:number){
   const gl=this.gl,count=layers.length;
-  if(count>MAX_LAYERS||gl.isContextLost())return false;
+  if(count>MAX_LAYERS)throw Error(`Pressure GPU layer limit ${MAX_LAYERS} exceeded (${count})`);
+  if(gl.isContextLost())throw Error('Pressure GPU context lost before draw');
   const domains=p.pressureComposition==='domains'?this.prepareTargets():null,program=domains?.ownership??this.program;
   const texels=layers.reduce((n,l)=>n+(l.microphone?l.microphone.samples.length/2:(l.current?.history.length??0)*2),0);
   const height=Math.max(1,Math.ceil(texels/this.atlasWidth));
-  if(height>gl.getParameter(gl.MAX_TEXTURE_SIZE))return false;
+  if(height>gl.getParameter(gl.MAX_TEXTURE_SIZE))throw Error(`Pressure history atlas exceeds GPU texture size (${this.atlasWidth}x${height})`);
   if(this.atlas.length!==height*this.atlasWidth*4)this.atlas=new Float32Array(height*this.atlasWidth*4);
   const metadata=new Float32Array(Math.max(1,count)*20);let cursor=0;
   const emissionColor=domains?emissionFrequencyColorIndex:emissionFrequencyColor;
@@ -179,7 +180,10 @@ export class WorkshopPressureGpu {
    gl.bindFramebuffer(gl.FRAMEBUFFER,domains.resolved);gl.useProgram(domains.cleanup);gl.uniform1i(gl.getUniformLocation(domains.cleanup,'domains'),2);gl.uniform1i(gl.getUniformLocation(domains.cleanup,'cleanupEnabled'),Number(p.pressureDomainCleanup));gl.drawArrays(gl.TRIANGLES,0,3);
    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(domains.shade);gl.uniform1i(gl.getUniformLocation(domains.shade,'domains'),3);gl.uniform1i(gl.getUniformLocation(domains.shade,'palette'),4);gl.uniform1i(gl.getUniformLocation(domains.shade,'hard'),Number(p.pressureTone==='zero-crossing'));gl.uniform1f(gl.getUniformLocation(domains.shade,'softening'),p.pressureDomainSoftening/100);gl.drawArrays(gl.TRIANGLES,0,3);
   }else{this.priorKeys=[];gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.drawArrays(gl.TRIANGLES,0,3);}
-  return gl.getError()===gl.NO_ERROR&&!gl.isContextLost();
+  const error=gl.getError();
+  if(gl.isContextLost())throw Error('Pressure GPU context lost during draw');
+  if(error!==gl.NO_ERROR)throw Error(`Pressure GPU WebGL error 0x${error.toString(16)} (${this.size}x${this.size}, ${count} layers, atlas ${this.atlasWidth}x${height})`);
+  return true;
  }
  destroy(){
   const gl=this.gl;this.programs.forEach(x=>gl.deleteProgram(x));this.textures.forEach(x=>gl.deleteTexture(x));this.framebuffers.forEach(x=>gl.deleteFramebuffer(x));gl.getExtension('WEBGL_lose_context')?.loseContext();
