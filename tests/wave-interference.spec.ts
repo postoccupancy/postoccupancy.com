@@ -214,8 +214,8 @@ test.describe('GPU Color Domains',()=>{
    gl.getExtension('WEBGL_lose_context')?.loseContext();return supported;
   });
   test.skip(!supported,'WebGL2 renderable half-float textures unavailable');
-  const capture=async(backend:'webgl'|'cpu')=>{
-   await page.goto(diagnostics+backend);
+  const capture=async(backend:'webgl'|'cpu',direct=false)=>{
+   await page.goto(diagnostics+backend+(direct?'&copy=direct':''));
    await page.getByLabel('Sources',{exact:true}).selectOption('2');
    await page.getByLabel('Wavefront lookup',{exact:true}).selectOption('precise');
    await page.getByLabel('Blend',{exact:true}).selectOption('colorEdge');
@@ -230,11 +230,22 @@ test.describe('GPU Color Domains',()=>{
     const samples:number[]=[];for(let y=1;y<side;y+=4)for(let x=1;x<side;x+=4){const i=(y*side+x)*4;samples.push(pixels[i],pixels[i+1],pixels[i+2]);}return samples;
    });
   };
-  const gpu=await capture('webgl'),cpu=await capture('cpu');
+  const gpu=await capture('webgl'),direct=await capture('webgl',true),cpu=await capture('cpu');
+  expect(direct).toHaveLength(gpu.length);
+  expect(direct.reduce((sum,value,i)=>sum+Math.abs(value-gpu[i]),0)/gpu.length).toBeLessThan(1);
   expect(gpu.length).toBe(cpu.length);expect(gpu.length).toBeGreaterThan(1000);
   const chromatic=(pixels:number[])=>{let count=0;for(let i=0;i<pixels.length;i+=3)if(Math.max(pixels[i],pixels[i+1],pixels[i+2])-Math.min(pixels[i],pixels[i+1],pixels[i+2])>50)count++;return count;};
   expect(chromatic(gpu)).toBeGreaterThan(100);expect(chromatic(cpu)).toBeGreaterThan(100);
   const mean=gpu.reduce((sum,value,i)=>sum+Math.abs(value-cpu[i]),0)/gpu.length;
   expect(mean).toBeLessThan(3);
  });
+});
+
+
+test('Color Domains remaps persistent ownership by source, not compacted history index', async () => {
+ const {remapDomainOwners}=await import('../src/lib/wave-interference/domain-owners');
+ const a={},b={},c={},d={};
+ expect([...remapDomainOwners([a,b,c],[b,c,d])]).toEqual([-1,0,1]);
+ expect([...remapDomainOwners([b,c],[b,c,d])]).toEqual([0,1]);
+ expect([...remapDomainOwners([b,c],[d])]).toEqual([-1,-1]);
 });

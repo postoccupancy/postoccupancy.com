@@ -1,5 +1,6 @@
+import { remapDomainOwners } from './domain-owners';
 // GPU pressure renderer. Color Domains uses three passes with persistent cleaned ownership.
-type Geometry={indices:Uint16Array;fractions:Float32Array;lookupAmp:Float32Array;lookupAttack:Float32Array;lookupPhase:Float32Array;lookupWaveNumber:Float32Array;lookupColorPosition?:Float32Array;phaseDistance:number;frontDistance?:number;sourceX:number;sourceY:number;dx:number;dy:number;radius:number;radial:boolean;circle:boolean};
+type Geometry={ownerKey:object;indices:Uint16Array;fractions:Float32Array;lookupAmp:Float32Array;lookupAttack:Float32Array;lookupPhase:Float32Array;lookupWaveNumber:Float32Array;lookupColorPosition?:Float32Array;phaseDistance:number;frontDistance?:number;sourceX:number;sourceY:number;dx:number;dy:number;radius:number;radial:boolean;circle:boolean};
 const vertex=`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
 const fragment=`#version 300 es
@@ -18,12 +19,15 @@ uniform float exposure,divisor,pulse;
 uniform bool environmental,screen,monochromeEdge;
 #ifdef DOMAINS
 uniform highp sampler2D previousDomains;
+uniform ivec4 previousLayerMap[16];
 #endif
 out vec4 result;
 void main(){
  ivec2 p=ivec2(int(gl_FragCoord.x),size-1-int(gl_FragCoord.y));
  #ifdef DOMAINS
- int previousOwner=int(texelFetch(previousDomains,ivec2(gl_FragCoord.xy),0).x)-1;
+ int previousIndex=int(texelFetch(previousDomains,ivec2(gl_FragCoord.xy),0).x)-1;
+ int previousOwner=-1;
+ if(previousIndex>=0&&previousIndex<64)previousOwner=previousLayerMap[previousIndex/4][previousIndex%4];
  float presence=0.,best=-1.,previousScore=-1.;
  vec4 dominant=vec4(0.,0.,-1.,0.),previous=dominant;
  #else
@@ -172,6 +176,8 @@ export class PlaneGpu {
  private cached:Geometry[]|null=null;
  private historyData=new Float32Array(0);
  private frontData=new Float32Array(64);
+ private previousDomainKeys:object[]=[];
+ private previousLayerMap=new Int32Array(64);
  constructor(private size:number,colors:Uint32Array){
  this.canvas.width=this.canvas.height=size;
  const gl=this.canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true});
@@ -231,6 +237,7 @@ export class PlaneGpu {
  gl.useProgram(p);this.frontData.fill(-1);bands.forEach((b,l)=>{this.frontData[l]=b.frontDistance??-1;});gl.uniform4fv(gl.getUniformLocation(p,'fronts[0]'),this.frontData);gl.uniform1i(gl.getUniformLocation(p,'analytic'),Number(analytic));gl.uniform1i(gl.getUniformLocation(p,'count'),n);gl.uniform1i(gl.getUniformLocation(p,'size'),this.size);gl.uniform1i(gl.getUniformLocation(p,'environmental'),Number(environmental));gl.uniform1i(gl.getUniformLocation(p,'screen'),Number(screen));gl.uniform1i(gl.getUniformLocation(p,'monochromeEdge'),Number(monochromeEdge));
  for(const [key,value] of Object.entries({exposure,divisor,pulse}))gl.uniform1f(gl.getUniformLocation(p,key),value);
  if(domains){
+ const keys=bands.map(b=>b.ownerKey);this.previousLayerMap.fill(-1);this.previousLayerMap.set(remapDomainOwners(this.previousDomainKeys,keys));gl.uniform4iv(gl.getUniformLocation(p,'previousLayerMap[0]'),this.previousLayerMap);this.previousDomainKeys=keys;
  gl.bindFramebuffer(gl.FRAMEBUFFER,domains.rawFramebuffer);gl.drawArrays(gl.TRIANGLES,0,3);
  gl.bindFramebuffer(gl.FRAMEBUFFER,domains.resolvedFramebuffer);gl.useProgram(domains.clean);gl.drawArrays(gl.TRIANGLES,0,3);
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(domains.shade);gl.drawArrays(gl.TRIANGLES,0,3);
