@@ -1,4 +1,4 @@
-import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {decodeWaveState,encodeWaveState,rendererParameters,waveDefaults,wavePresets} from '../src/lib/wave-interference/state';import {analysisDeltaSeconds,fftReferenceBands,fftRelativeBands,waveAnalysisFrame} from '../src/lib/wave-interference/renderer';
+import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {decodeWaveState,encodeWaveState,rendererParameters,waveDefaults,wavePresets} from '../src/lib/wave-interference/state';import {analysisDeltaSeconds,fftReferenceBands,fftRelativeBands,waveAnalysisFrame,wavePrehistory,waveFrontCoverage} from '../src/lib/wave-interference/renderer';
 
 async function installMocks(page:Page){await page.addInitScript(()=>{
  const metrics={contexts:0,streams:0,trackStops:0,splitterOutputs:[] as number[],constraints:null as MediaStreamConstraints|null};
@@ -60,6 +60,10 @@ test('synthetic wave diagnostics restart and change source without opening audio
   await expect(canvas).toBeVisible();
   await expect(canvas).toHaveAttribute('data-plane-backend', 'cpu');
   await expect(canvas).toHaveAttribute('data-active-source-frequencies', 'diagnostic:1:440.000');
+  await page.getByLabel('Wavefront lookup', {exact: true}).selectOption('phase');
+  await expect(canvas).toHaveAttribute('data-wave-front-mode', 'phase');
+  await page.getByLabel('Wavefront lookup', {exact: true}).selectOption('precise');
+  await expect(canvas).toHaveAttribute('data-wave-front-mode', 'precise');
   await page.getByLabel('Test', {exact: true}).selectOption('continuous');
   await expect.poll(async () => Number(await canvas.getAttribute('data-plane-simulation-seconds'))).toBeGreaterThanOrEqual(15);
   await page.getByLabel('Frequency', {exact: true}).selectOption('1500');
@@ -71,4 +75,23 @@ test('synthetic wave diagnostics restart and change source without opening audio
   await expect.poll(async () => Number(await canvas.getAttribute('data-plane-simulation-seconds'))).toBeLessThan(1);
   const metrics = await page.evaluate(() => (window as typeof window & {__waveMetrics: {contexts: number; streams: number}}).__waveMetrics);
   expect(metrics).toMatchObject({contexts: 0, streams: 0});
+});
+
+test('wavefront interpolation preserves phase and separates the amplitude discontinuity from pixel coverage', () => {
+  const first = {t: 2, amp: .8, phase: -1.7, waveNumber: .25, colorPosition: .3};
+  const before = first.t - 1/24;
+  const phase = wavePrehistory(first, before, 'phase');
+  expect(phase.amp).toBe(0);
+  expect(phase.phase).toBeCloseTo(first.phase + first.waveNumber, 10);
+  expect(phase.waveNumber).toBe(first.waveNumber);
+  expect(phase.colorPosition).toBe(first.colorPosition);
+  expect(wavePrehistory(first, before, 'precise')).toMatchObject({...phase, amp: first.amp});
+  // A 2160 raster has 1/6 virtual units per pixel. The front moves independently
+  // of the old one-unit lookup grid, with the same coverage at every sub-grid offset.
+  for(let i=0;i<20;i++){
+    const front=10+i/20, pixelWidth=1/6;
+    expect(waveFrontCoverage(front,front,pixelWidth)).toBe(.5);
+    expect(waveFrontCoverage(front,front-.1,pixelWidth)).toBe(1);
+    expect(waveFrontCoverage(front,front+.1,pixelWidth)).toBe(0);
+  }
 });
