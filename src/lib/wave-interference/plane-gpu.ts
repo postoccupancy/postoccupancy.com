@@ -1,8 +1,6 @@
-import { remapDomainOwners } from './domain-owners';
+import { createFieldContext, createFullscreenProgram, configureNearestTexture, domainRead, domainCleanupFragment, remapDomainOwners } from '../rendering/webgl-field';
 // GPU pressure renderer. Color Domains uses three passes with persistent cleaned ownership.
 type Geometry={ownerKey:object;indices:Uint16Array;fractions:Float32Array;lookupAmp:Float32Array;lookupAttack:Float32Array;lookupPhase:Float32Array;lookupWaveNumber:Float32Array;lookupColorPosition?:Float32Array;phaseDistance:number;frontDistance?:number;sourceX:number;sourceY:number;dx:number;dy:number;radius:number;radial:boolean;circle:boolean};
-const vertex=`#version 300 es
-void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
 const fragment=`#version 300 es
 precision highp float;
 precision highp int;
@@ -91,42 +89,6 @@ void main(){
 
  // GPU storage uses half-float RGBA: exact owner and palette index, signed
  // carrier phase, and attack envelope. Nothing is read back to the CPU.
-const domainRead=`
-vec4 readDomain(ivec2 p){return texelFetch(domains,clamp(p,ivec2(0),textureSize(domains,0)-1),0);}
-`;
-const cleanFragment=`#version 300 es
-precision highp float;
-precision highp int;
-uniform highp sampler2D domains;
-out vec4 result;
-${domainRead}
-void main(){
- ivec2 p=ivec2(gl_FragCoord.xy);
- vec4 center=readDomain(p);
- int samples[5];
- samples[0]=int(center.x);
- samples[1]=int(readDomain(p+ivec2(-1,0)).x);
- samples[2]=int(readDomain(p+ivec2(1,0)).x);
- samples[3]=int(readDomain(p+ivec2(0,1)).x);
- samples[4]=int(readDomain(p+ivec2(0,-1)).x);
- int owner=samples[0],count=1;
- for(int i=1;i<5;i++)if(samples[i]==owner)count++;
- if(count<3){
-  for(int candidate=1;candidate<5;candidate++){
-   int candidateCount=0;
-   for(int i=0;i<5;i++)if(samples[i]==samples[candidate])candidateCount++;
-   if(candidateCount>count){owner=samples[candidate];count=candidateCount;}
-  }
- }
- // The CPU scans top-left first; GL framebuffer Y is reversed.
- if(owner!=samples[0]){
-  for(int dy=1;dy>=-1;dy--)for(int dx=-1;dx<=1;dx++){
-   vec4 neighbor=readDomain(p+ivec2(dx,dy));
-   if(int(neighbor.x)==owner){result=neighbor;return;}
-  }
- }
- result=center;
-}`;
 const shadeFragment=`#version 300 es
 precision highp float;
 precision highp int;
@@ -180,22 +142,15 @@ export class PlaneGpu {
  private previousLayerMap=new Int32Array(64);
  constructor(private size:number,colors:Uint32Array){
  this.canvas.width=this.canvas.height=size;
- const gl=this.canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true});
- if(!gl)throw Error('WebGL2 unavailable');this.gl=gl;
+ const gl=createFieldContext(this.canvas,size);this.gl=gl;
  const p=this.createProgram(fragment);this.program=p;
  gl.useProgram(p);gl.viewport(0,0,size,size);
- for(let i=0;i<3;i++){const t=gl.createTexture()!;this.textures.push(t);gl.activeTexture(gl.TEXTURE0+i);const target=i===0?gl.TEXTURE_2D_ARRAY:gl.TEXTURE_2D;gl.bindTexture(target,t);gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(target,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(target,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);}
+ for(let i=0;i<3;i++){const t=gl.createTexture()!;this.textures.push(t);gl.activeTexture(gl.TEXTURE0+i);const target=i===0?gl.TEXTURE_2D_ARRAY:gl.TEXTURE_2D;gl.bindTexture(target,t);configureNearestTexture(gl,target);}
  const palette=new Uint8Array(colors.length*4);colors.forEach((c,i)=>{palette[i*4]=c>>16;palette[i*4+1]=c>>8&255;palette[i*4+2]=c&255;palette[i*4+3]=255;});
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,colors.length,1,0,gl.RGBA,gl.UNSIGNED_BYTE,palette);
  ['geometry','history','palette'].forEach((n,i)=>gl.uniform1i(gl.getUniformLocation(p,n),i));
  }
- private createProgram(source:string){
- const gl=this.gl;
- const compile=(kind:number,code:string)=>{const s=gl.createShader(kind)!;gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){const log=gl.getShaderInfoLog(s);gl.deleteShader(s);throw Error(log??'Shader compilation failed');}return s;};
- const vs=compile(gl.VERTEX_SHADER,vertex),fs=compile(gl.FRAGMENT_SHADER,source),p=gl.createProgram()!;
- gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);gl.deleteShader(vs);gl.deleteShader(fs);if(!gl.getProgramParameter(p,gl.LINK_STATUS)){const log=gl.getProgramInfoLog(p);gl.deleteProgram(p);throw Error(log??'Shader link failed');}
- return p;
- }
+ private createProgram(source:string){return createFullscreenProgram(this.gl,source);}
  private prepareDomains(){
  if(this.domainTargets)return this.domainTargets;
  const gl=this.gl;
@@ -204,11 +159,11 @@ export class PlaneGpu {
  try{
  const program=(code:string)=>{const p=this.createProgram(code);programs.push(p);return p;};
  const ownership=program(fragment.replace('#version 300 es','#version 300 es\n#define DOMAINS'));
- const clean=program(cleanFragment),shade=program(shadeFragment);
+ const clean=program(domainCleanupFragment),shade=program(shadeFragment);
  const target=(unit:number)=>{
  const tex=gl.createTexture()!,fb=gl.createFramebuffer()!;textures.push(tex);framebuffers.push(fb);
  gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,tex);
- gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ configureNearestTexture(gl,gl.TEXTURE_2D);
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.size,this.size,0,gl.RGBA,gl.HALF_FLOAT,null);
  gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Color Domains framebuffer unavailable');
@@ -217,7 +172,7 @@ export class PlaneGpu {
  };
  const raw=target(3),resolved=target(4);
  gl.useProgram(ownership);['geometry','history','palette'].forEach((n,i)=>gl.uniform1i(gl.getUniformLocation(ownership,n),i));gl.uniform1i(gl.getUniformLocation(ownership,'previousDomains'),4);
- gl.useProgram(clean);gl.uniform1i(gl.getUniformLocation(clean,'domains'),3);
+ gl.useProgram(clean);gl.uniform1i(gl.getUniformLocation(clean,'domains'),3);gl.uniform1i(gl.getUniformLocation(clean,'cleanupEnabled'),1);
  gl.useProgram(shade);gl.uniform1i(gl.getUniformLocation(shade,'domains'),4);gl.uniform1i(gl.getUniformLocation(shade,'palette'),2);
  this.domainTargets={ownership,clean,shade,raw:raw.tex,resolved:resolved.tex,rawFramebuffer:raw.fb,resolvedFramebuffer:resolved.fb};
  return this.domainTargets;

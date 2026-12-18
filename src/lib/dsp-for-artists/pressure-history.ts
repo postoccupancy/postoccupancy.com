@@ -1,6 +1,6 @@
 import { onsetGain } from '../wave-onset';
 
-interface Emission {
+export interface Emission {
   time: number;
   frequency: number;
   emittedHz: number;
@@ -31,6 +31,8 @@ export class PressureHistory {
     while (first + 1 < this.emissions.length && this.emissions[first + 1].time <= before) first++;
     if (first) this.emissions.splice(0, first);
   }
+
+  snapshot(): readonly Emission[] { return this.emissions; }
 
   at(time: number) {
     let left = 0;

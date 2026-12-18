@@ -1,3 +1,5 @@
+import { nextFrameDeadline } from '../rendering/webgl-field';
+import { WorkshopPressureGpu, type PressureGpuLayer } from './pressure-gpu';
 import { cpuPlaneResolution } from '../plane-resolution';
 import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond } from './pressure-motion';
 import { emissionFrequencyColor, PressureDomains, zeroCrossingCoverage } from './pressure-domains';
@@ -192,6 +194,17 @@ class MicHistory {
     this.reference += (target-this.reference)*(1-Math.exp(-dt/tau));
   }
 
+  gpuSamples(minOffset:number,maxOffset:number,influence:number) {
+    const first=Math.max(this.oldest,Math.floor(this.playhead+minOffset*this.rate)-1);
+    const last=Math.min(this.write-1,Math.ceil(this.playhead+maxOffset*this.rate)+1);
+    const samples=new Float32Array(Math.max(0,last-first+1)*2);
+    for(let i=first;i<=last;i++){
+      samples[(i-first)*2]=this.samples[i%this.samples.length]*influence;
+      samples[(i-first)*2+1]=i<this.initialAttack.length?this.initialAttack[i]:1;
+    }
+    return {rate:this.rate,firstOffset:(first-this.playhead)/this.rate,samples,level:this.amplitude*influence};
+  }
+
   attackAt(offset:number) {
     const position = this.playhead+offset*this.rate, left = Math.floor(position);
     if (left<this.oldest || left+1>=this.write) return 0;
@@ -262,9 +275,21 @@ class PlaneState {
   private mixedPressure = new Float64Array(0);
   private microphones = new Map<string,MicHistory>();
   private compositeRange:[number,number]=[0,0];
+  private gpu:WorkshopPressureGpu|null=null;
+  private gpuFailed=false;
+  private gpuDomainsFailed=false;
+  private forceCpu=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('renderer')==='cpu';
+  backend='cpu';
+  gpuError='';
+  layerCount=0;
+  sourceKeys='';
+  private lastRangeTime=-Infinity;
+  get actualRaster(){return this.backend==='webgl'&&this.gpu?this.gpu.canvas.width:this.canvas.width;}
+  canGpu(parameters:DspParameters){return !this.forceCpu&&!this.gpuFailed&&!(parameters.pressureComposition==='domains'&&this.gpuDomainsFailed);}
+  destroy(){this.gpu?.destroy();this.gpu=null;this.canvas.width=this.canvas.height=0;}
 
   constructor(){this.canvas.width=this.size;this.canvas.height=this.size;this.context=this.canvas.getContext('2d',{alpha:false})!;}
-  resize(size:number, fieldMeters=referenceFieldMeters){this.fieldMeters=fieldMeters;if(size===this.size)return;this.size=size;this.canvas.width=size;this.canvas.height=size;this.context=this.canvas.getContext('2d',{alpha:false})!;this.imageData=null;}
+  resize(size:number, fieldMeters=referenceFieldMeters){this.fieldMeters=fieldMeters;if(size===this.size)return;this.size=size;this.imageData=null;}
 
   push(frame:DspAnalysisFrame,parameters:DspParameters){const seconds=this.previous?Math.max(0,(frame.timestamp-this.previous)/1000):.05;const dt=Math.min(.1,Math.max(.001,seconds));this.previous=frame.timestamp;this.elapsed+=seconds*PLANE_PLAYBACK_RATE;this.updateMotion(parameters);this.trackOnsets(parameters);this.recordEmissions(parameters);const target=clamp(frame.rms/.075),tau=target>this.pulseEnvelope?.045:.3;this.pulseEnvelope+=(target-this.pulseEnvelope)*(1-Math.exp(-dt/tau));
     const active = new Set(activeMicSlots(parameters).map(slot => slot.id));
@@ -284,17 +309,18 @@ class PlaneState {
 
   get time() { return this.elapsed; }
 
-  renderAt(parameters: DspParameters, time: number, sliceOnly: boolean, alignment = '') {
+  renderAt(parameters: DspParameters, time: number, sliceOnly: boolean, alignment = '', refreshSlice=true) {
     const liveTime = this.elapsed;
     this.elapsed = time;
     try {
-      return this.render(parameters, sliceOnly, alignment);
+      return this.render(parameters, sliceOnly, alignment, refreshSlice);
     } finally {
       this.elapsed = liveTime;
     }
   }
 
-  render(parameters:DspParameters, sliceOnly = false, alignment = ''){this.updateMotion(parameters);const size=this.size,ctx=this.context,sources=this.propagationSources(parameters);
+  render(parameters:DspParameters, sliceOnly = false, alignment = '', refreshSlice=true){this.updateMotion(parameters);const size=this.size,ctx=this.context,sources=this.propagationSources(parameters);
+    if(!sliceOnly){this.layerCount=sources.length;this.sourceKeys=sources.map(source=>source.kind==='oscillator'?this.emissionKey(source):source.id).join('|');}
     const reference = sources.find(source => source.kind === 'oscillator' &&
       source.oscillator.playing && source.oscillator.id === alignment);
     if (reference?.kind === 'oscillator') {
@@ -303,7 +329,19 @@ class PlaneState {
       const cycles = this.elapsed * frequency;
       reference.alignmentOffset = (cycles - Math.floor(cycles)) / frequency;
     }
-    if(!this.imageData)this.imageData=ctx.createImageData(size,size);const pixels=this.imageData.data,screen=parameters.rgbBlend==='screen'&&(parameters.pressureLayerColor==='mono'||parameters.palette!=='mono'),pulse=this.pulseEnvelope*parameters.rmsPulseDepth,colorPulse=parameters.rmsLuminosity?this.pulseEnvelope*parameters.colorPulseDepth:0,gain=Math.pow(10,parameters.exposure/40),states=sources.map((source,index)=>({source,color:parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette),geometry:this.geometry(source,parameters),amplitude:this.sourceAmplitude(source)})),samples=new Float32Array(states.length);let minimum=Infinity,maximum=-Infinity;
+    if(!sliceOnly&&this.tryRenderGpu(parameters,sources)){
+      // Only the cross-section and a sparse diagnostic sample need CPU pressure.
+      if(refreshSlice)this.render(parameters,true,alignment);
+      if(this.elapsed-this.lastRangeTime>=.001||this.elapsed<this.lastRangeTime){this.compositeRange=this.samplePressureRange(parameters,sources);this.lastRangeTime=this.elapsed;}
+      return this.gpu!.canvas;
+    }
+    if(!sliceOnly&&size>720){this.resize(720,this.fieldMeters);return this.render(parameters,false,alignment,refreshSlice);}
+    if(!sliceOnly){
+      this.backend='cpu';
+      if(this.canvas.width!==size){this.canvas.width=this.canvas.height=size;this.imageData=null;}
+      this.imageData??=ctx.createImageData(size,size);
+    }
+    const pixels=this.imageData?.data??new Uint8ClampedArray(0),screen=parameters.rgbBlend==='screen'&&(parameters.pressureLayerColor==='mono'||parameters.palette!=='mono'),pulse=this.pulseEnvelope*parameters.rmsPulseDepth,colorPulse=parameters.rmsLuminosity?this.pulseEnvelope*parameters.colorPulseDepth:0,gain=Math.pow(10,parameters.exposure/40),states=sources.map((source,index)=>({source,color:parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette),geometry:this.geometry(source,parameters),amplitude:this.sourceAmplitude(source)})),samples=new Float32Array(states.length);let minimum=Infinity,maximum=-Infinity;
     const zeroCrossing = !sliceOnly && parameters.pressureComposition === 'combined' &&
       parameters.pressureLayerColor === 'mono' && parameters.pressureTone === 'zero-crossing';
     if (zeroCrossing && this.edgePressure?.length !== size * size) {
@@ -326,9 +364,9 @@ class PlaneState {
     const staticColors = pixelColors ? states.map(({color}) => (Math.round(color[0])<<16)|(Math.round(color[1])<<8)|Math.round(color[2])) : [];
     const currentFrequencyColors = frequencyColor ? sources.map(source =>
       source.kind === 'oscillator' ? emissionFrequencyColor(source.emittedHz) : undefined) : [];
-    if (domainFrame) this.domains.begin(size,JSON.stringify(sources.map(source =>
-      source.kind === 'oscillator' ? ['oscillator',this.emissionKey(source)] : ['mic',source.id])));
-    else if (!sliceOnly) this.domains.begin(0,'');
+    if (domainFrame) this.domains.begin(size,sources.map(source =>
+      source.kind === 'oscillator' ? 'osc:'+this.emissionKey(source) : 'mic:'+source.id));
+    else if (!sliceOnly) this.domains.begin(0,[]);
     const sampleMixedPressure = !sliceOnly && !historical && combined && usesDefaultPressureMotion(parameters)
       ? this.prepareMixedPressure(sources, states.map(state => state.geometry))
       : null;
@@ -449,7 +487,57 @@ class PlaneState {
     if (sliceOnly) return this.canvas;
     if (domainFrame) this.domains.render(pixels,parameters.pressureDomainCleanup,parameters.pressureDomainSoftening/100,parameters.pressureTone==='zero-crossing');
     if (edgePressure) renderZeroCrossing(pixels,edgePressure,size,edgeAttack);
-    this.compositeRange=states.length?[minimum,maximum]:[0,0];ctx.putImageData(this.imageData,0,0);return this.canvas;}
+    this.compositeRange=states.length?[minimum,maximum]:[0,0];ctx.putImageData(this.imageData!,0,0);return this.canvas;}
+
+  private tryRenderGpu(parameters:DspParameters,sources:PhysicalSource[]) {
+    if(!this.canGpu(parameters))return false;
+    try {
+      if(this.gpu&&this.gpu.canvas.width!==this.size){this.gpu.destroy();this.gpu=null;}
+      this.gpu??=new WorkshopPressureGpu(this.size);
+      const geometries=sources.map(source=>this.geometry(source,parameters));
+      const edge=this.size-.5;
+      let minOffset=0,maxOffset=0;
+      for(const geometry of geometries){
+        for(const [x,y] of [[.5,.5],[.5,edge],[edge,.5],[edge,edge]]){
+          const offset=-this.distanceMeters(x,y,geometry)/SOUND_SPEED_METERS_PER_SECOND;
+          minOffset=Math.min(minOffset,offset);maxOffset=Math.max(maxOffset,offset);
+        }
+      }
+      const layers:PressureGpuLayer[]=sources.map((source,index)=>{
+        const g=geometries[index],rgb=parameters.pressureLayerColor==='mono'?this.monochromeColor(source):this.sourceColor(index,sources.length,parameters.palette);
+        const layer:PressureGpuLayer={key:source.kind==='oscillator'?'osc:'+this.emissionKey(source):'mic:'+source.id,geometry:[g.sourceX/this.size,g.sourceY/this.size,g.dx,g.dy],color:(Math.round(rgb[0])<<16)|(Math.round(rgb[1])<<8)|Math.round(rgb[2])};
+        if(source.kind==='microphone'){
+          layer.microphone=source.history?.gpuSamples(minOffset,maxOffset,source.influence)??{rate:48000,firstOffset:0,samples:new Float32Array(0),level:0};
+        }else{
+          const oscillator=source.oscillator;
+          layer.current={frequency:oscillator.frequency,phase:oscillator.phase*Math.PI/180,amplitude:this.sourceAmplitude(source),waveform:oscillator.waveform,attack:source.onsetGain??1,emittedHz:source.emittedHz,alignment:source.alignmentOffset??0,history:parameters.pressurePropagation==='historical'?this.emissions.get(this.emissionKey(source))?.history.snapshot()??[]:[]};
+        }
+        return layer;
+      });
+      if(!this.gpu.render(layers,parameters,this.elapsed,this.delayScale,this.pulseEnvelope))throw Error('Pressure GPU draw failed');
+      this.backend='webgl';this.gpuError='';return true;
+    }catch(error){
+      this.gpuError=String(error);
+      if(parameters.pressureComposition==='domains')this.gpuDomainsFailed=true;else this.gpuFailed=true;
+      this.gpu?.destroy();this.gpu=null;return false;
+    }
+  }
+
+  private samplePressureRange(parameters:DspParameters,sources:PhysicalSource[]):[number,number] {
+    const geometries=sources.map(source=>this.geometry(source,parameters));
+    const combined=parameters.pressureComposition!=='domains'&&parameters.layerSource==='combined'&&sources.length>1;
+    let minimum=Infinity,maximum=-Infinity;
+    // Diagnostic only: no synchronous GPU readback, even at 2160.
+    for(let y=0;y<24;y++)for(let x=0;x<24;x++){
+      let sum=0;
+      for(let i=0;i<sources.length;i++){
+        const source=sources[i],time=travelingWaveTime(this.elapsed,this.distanceMeters((x+.5)*this.size/24,(y+.5)*this.size/24,geometries[i]));
+        sum+=parameters.pressurePropagation==='historical'?this.historicalPressure(source,sources,time,combined):combined?this.sumPressureSources(sources,time):this.sourceSignalAt(source,time);
+      }
+      minimum=Math.min(minimum,sum);maximum=Math.max(maximum,sum);
+    }
+    return sources.length?[minimum,maximum]:[0,0];
+  }
 
   diagnostics(){
     let microphoneLagSamples = 0;
@@ -894,6 +982,10 @@ export class WorkshopRenderer implements DspRendererContract {
   private historyContext=this.historyRaster.getContext('2d',{alpha:false})!;
   private lastHistorySequence=-1;
   private dirty=true;
+  private lastFrameArrival=0;
+  private lastPressureDraw=0;
+  private nextPressureFrame=0;
+  private pressureRenderCount=0;
 
   constructor(private canvas:HTMLCanvasElement,parameters:DspParameters,private presentation=false){this.parameters=parameters;this.context=canvas.getContext('2d',{alpha:false})!;}
   setParameters(parameters:DspParameters){
@@ -910,6 +1002,7 @@ export class WorkshopRenderer implements DspRendererContract {
   }
   pushFrame(frame: DspAnalysisFrame) {
     this.frame = frame;
+    this.lastFrameArrival=performance.now();
     this.spectral.update(frame, this.parameters);
     const sourceBands = this.parameters.analysis === 'cwt' ? frame.sourceCwtBandsDb : frame.sourceFftBandsDb;
     const active = new Set(Object.keys(sourceBands ?? {}));
@@ -953,9 +1046,13 @@ export class WorkshopRenderer implements DspRendererContract {
     if (!origin) this.waveformOrigin = undefined;
     const tick = origin ? Math.floor((now - origin.now) / interval) : -1;
     const refreshWaveform = !!origin && (tick !== this.waveformTick || this.waveformInvalidated);
-    if (!this.dirty && !refreshWaveform) return;
     const plane = p.mode === 'pressure';
-    const refreshField = this.dirty;
+    const animatedPressure=plane&&this.plane.canGpu(p)&&!!this.frame;
+    const due=animatedPressure&&now+.5>=this.nextPressureFrame;
+    if(due)this.nextPressureFrame=nextFrameDeadline(now,this.nextPressureFrame);
+    if(!animatedPressure)this.nextPressureFrame=0;
+    const refreshField=this.dirty||due;
+    if (!refreshField && !refreshWaveform) return;
     this.dirty = false;
     this.waveformInvalidated = false;
     this.waveformTick = tick;
@@ -969,10 +1066,25 @@ export class WorkshopRenderer implements DspRendererContract {
     }
     const drawPressureField = plane && refreshField && !this.skipPressureField;
     if (drawPressureField) {
-      const fieldTime = origin && !refreshWaveform
-        ? origin.time + (now - origin.now) / 1000 * PLANE_PLAYBACK_RATE
-        : sampleTime;
-      this.renderPressure(p, size, waveformHeight, fieldTime, false, refreshWaveform);
+      const fieldTime = animatedPressure
+        ? origin ? origin.time+(now-origin.now)/1000*PLANE_PLAYBACK_RATE
+          : this.plane.time+Math.max(0,Math.min(100,now-this.lastFrameArrival))/1000*PLANE_PLAYBACK_RATE
+        : origin&&!refreshWaveform ? origin.time+(now-origin.now)/1000*PLANE_PLAYBACK_RATE : sampleTime;
+      const started=performance.now();
+      this.renderPressure(p, size, waveformHeight, fieldTime, false, refreshWaveform&&!animatedPressure);
+      if(refreshWaveform&&animatedPressure)this.renderPressure(p,size,waveformHeight,sampleTime,true,true);
+      if(this.canvas.dataset.planeBackend!==this.plane.backend)this.canvas.dataset.planeBackend=this.plane.backend;
+      this.canvas.dataset.pressureComposition=p.pressureComposition;
+      this.canvas.dataset.planeGeometryBackend=this.plane.backend==='webgl'?'shader':'cpu';
+      this.canvas.dataset.planeDomainBackend=p.pressureComposition==='domains'?(this.plane.backend==='webgl'?'webgl-three-pass':'cpu'):'none';
+      this.canvas.dataset.planeRetainedLayers=String(this.plane.layerCount);
+      this.canvas.dataset.retainedSourceKeys=this.plane.sourceKeys;
+      this.canvas.dataset.planeGpuError=this.plane.gpuError;
+      const actualRaster=`${this.plane.actualRaster}x${this.plane.actualRaster}`;if(this.canvas.dataset.internalRaster!==actualRaster)this.canvas.dataset.internalRaster=actualRaster;
+      this.canvas.dataset.planeRangeScope=this.plane.backend==='webgl'?'sampled':'full';
+      this.canvas.dataset.renderMs=(performance.now()-started).toFixed(2);
+      this.canvas.dataset.presentationFrameIntervalMs=this.lastPressureDraw?(now-this.lastPressureDraw).toFixed(2):'0';
+      this.lastPressureDraw=now;this.canvas.dataset.renderCount=String(++this.pressureRenderCount);
       const diagnostics = this.plane.diagnostics();
       delete this.canvas.dataset.planeOverlays;
       this.canvas.dataset.planePressureRange = diagnostics.range.join(',');
@@ -990,37 +1102,38 @@ export class WorkshopRenderer implements DspRendererContract {
       delete this.canvas.dataset.waveformWindow;
     }
   }
-  destroy(){this.fftRaster.width=this.fftRaster.height=this.historyRaster.width=this.historyRaster.height=0;}
+  destroy(){this.plane.destroy();this.fftRaster.width=this.fftRaster.height=this.historyRaster.width=this.historyRaster.height=0;}
 
   private renderPressure(parameters: DspParameters, size: number, waveformHeight: number, time: number, sliceOnly: boolean, refreshSlice: boolean) {
     const calibration = parameters.pressureScale === 'calibrated' ? this.calibration : null;
     if (!calibration) {
       this.plane.resize(size, parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters);
-      const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
+      const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '',refreshSlice) : null;
       const side = Math.min(this.width, this.height - waveformHeight);
       if (!sliceOnly && field) this.drawContained(field, waveformHeight);
       const fieldWidth = parameters.pressureScale === 'reference' ? parameters.pressureFieldWidth : referenceFieldMeters;
-      if (refreshSlice) this.renderPressureSlice(waveformHeight, (this.width - side) / 2, side, 0, size, fieldWidth);
+      if (refreshSlice) this.renderPressureSlice(waveformHeight, (this.width - side) / 2, side, 0, this.plane.pressureSlice.length, fieldWidth);
       return;
     }
 
     // Render a square large enough to cover the viewport, then crop without stretching.
     const height = Math.max(1, this.height - waveformHeight);
     const side = Math.max(this.width, height);
-    const raster = parameters.rasterResolution ? cpuPlaneResolution(parameters.rasterResolution) : Math.max(2, Math.round(Math.min(side * this.pixelRatio, PRESSURE_RASTER_LIMIT)));
-    this.canvas.dataset.internalRaster = `${raster}x${raster}`;
+    const raster = parameters.rasterResolution ? (this.plane.canGpu(parameters)?parameters.rasterResolution:cpuPlaneResolution(parameters.rasterResolution)) : Math.max(2, Math.round(Math.min(side * this.pixelRatio, PRESSURE_RASTER_LIMIT)));
+    if(this.canvas.dataset.internalRaster!==`${raster}x${raster}`)this.canvas.dataset.internalRaster=`${raster}x${raster}`;
     this.plane.resize(raster, side / calibration);
-    const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '') : null;
-    const cropWidth = this.width / side * raster;
-    const cropHeight = height / side * raster;
+    const field = !sliceOnly || refreshSlice ? this.plane.renderAt(parameters, time, sliceOnly, waveformHeight ? parameters.waveformAlignment : '',refreshSlice) : null;
+    const actual=sliceOnly?this.plane.pressureSlice.length:field?.width??raster;
+    const cropWidth = this.width / side * actual;
+    const cropHeight = height / side * actual;
     if (!sliceOnly && field) {
       this.context.imageSmoothingEnabled = true;
       this.context.imageSmoothingQuality = 'high';
-      this.context.drawImage(field, (raster-cropWidth)/2, (raster-cropHeight)/2, cropWidth, cropHeight,
+      this.context.drawImage(field, (actual-cropWidth)/2, (actual-cropHeight)/2, cropWidth, cropHeight,
         0, waveformHeight, this.width, height);
       this.canvas.dataset.visualBounds = [0,waveformHeight,this.width,height].map(value=>value.toFixed(2)).join(',');
     }
-    if (refreshSlice) this.renderPressureSlice(waveformHeight, 0, this.width, (raster - cropWidth) / 2, cropWidth, this.width / calibration);
+    if (refreshSlice) this.renderPressureSlice(waveformHeight, 0, this.width, (actual - cropWidth) / 2, cropWidth, this.width / calibration);
   }
 
   private renderPressureSlice(height: number, left: number, width: number, sourceLeft: number, sourceWidth: number, meters: number) {
@@ -1150,8 +1263,8 @@ export class WorkshopRenderer implements DspRendererContract {
   private rasterSize(waveformHeight: number) {
     const side = Math.min(this.width, this.height - waveformHeight);
     const limit = this.parameters.mode === 'pressure' ? PRESSURE_RASTER_LIMIT : 480;
-    const size = this.parameters.mode === 'pressure' && this.parameters.rasterResolution ? cpuPlaneResolution(this.parameters.rasterResolution) : Math.max(2, Math.round(Math.min(side * this.pixelRatio, limit)));
-    this.canvas.dataset.internalRaster = `${size}x${size}`;
+    const size = this.parameters.mode === 'pressure' && this.parameters.rasterResolution ? (this.plane.canGpu(this.parameters)?this.parameters.rasterResolution:cpuPlaneResolution(this.parameters.rasterResolution)) : Math.max(2, Math.round(Math.min(side * this.pixelRatio, limit)));
+    if(this.canvas.dataset.internalRaster!==`${size}x${size}`)this.canvas.dataset.internalRaster=`${size}x${size}`;
     return size;
   }
   private drawContained(source:HTMLCanvasElement,waveformHeight:number){const availableHeight=this.height-waveformHeight,side=Math.min(this.width,availableHeight),x=(this.width-side)/2,y=waveformHeight+(availableHeight-side)/2;this.context.imageSmoothingEnabled=true;this.context.imageSmoothingQuality='high';this.context.drawImage(source,x,y,side,side);this.canvas.dataset.visualBounds=[x,y,side,side].map(value=>value.toFixed(2)).join(',');return {x,y,side};}

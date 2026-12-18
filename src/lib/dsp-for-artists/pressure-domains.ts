@@ -1,3 +1,4 @@
+import { remapDomainOwners } from '../rendering/webgl-field';
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
 const frequencyPalette=['#FF4938','#FF8A00','#E83E8C','#8B5CF6','#00C2FF','#2455FF'];
@@ -14,7 +15,7 @@ export function zeroCrossingCoverage(value: number, gradient: number) {
 
 export class PressureDomains {
   private size = 0;
-  private key = '';
+  private keys: string[] = [];
   private owners = new Int32Array(0);
   private colors = new Uint32Array(0);
   private phases = new Float32Array(0);
@@ -22,7 +23,7 @@ export class PressureDomains {
   private finalColors = new Uint32Array(0);
   private finalPhases = new Float32Array(0);
 
-  begin(size: number, key: string) {
+  begin(size: number, keys: readonly string[]) {
     if (this.size !== size) {
       this.size = size;
       const count = size * size;
@@ -32,11 +33,13 @@ export class PressureDomains {
       this.previous = new Int32Array(count);
       this.finalColors = new Uint32Array(count);
       this.finalPhases = new Float32Array(count);
-      this.key = '';
-    }
-    if (key !== this.key) {
+      this.keys = [];
       this.previous.fill(-1);
-      this.key = key;
+    }
+    if (keys.length !== this.keys.length || keys.some((key,index)=>key!==this.keys[index])) {
+      const map=remapDomainOwners(this.keys,keys);
+      for(let i=0;i<this.previous.length;i++) this.previous[i]=map[this.previous[i]]??-1;
+      this.keys=[...keys];
     }
   }
 

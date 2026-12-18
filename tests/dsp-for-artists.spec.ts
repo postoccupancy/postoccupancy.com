@@ -677,3 +677,62 @@ test('Pressure resolution selector changes the actual field raster',async({page}
  await page.getByRole('option',{name:'360 × 360',exact:true}).click();
  await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
 });
+
+test('DSP domain ownership follows the surviving identity after index changes',async()=>{
+ const {PressureDomains}=await import('../src/lib/dsp-for-artists/pressure-domains');
+ const domains=new PressureDomains(),pixels=new Uint8ClampedArray(4);
+ domains.begin(1,['a','b']);
+ domains.choose(0,new Float64Array([.3,1]),new Uint32Array([0xff0000,0x00ff00]),new Float64Array([1,1]),.2);
+ domains.render(pixels,false,0,false);
+ expect(Array.from(pixels)).toEqual([0,255,0,255]);
+ domains.begin(1,['b','c']);
+ domains.choose(0,new Float64Array([.85,1]),new Uint32Array([0x00ff00,0x0000ff]),new Float64Array([1,1]),.2);
+ domains.render(pixels,false,0,false);
+ expect(Array.from(pixels)).toEqual([0,255,0,255]);
+ domains.begin(1,['c']);
+ domains.choose(0,new Float64Array([1]),new Uint32Array([0x0000ff]),new Float64Array([1]),.2);
+ domains.render(pixels,false,0,false);
+ expect(Array.from(pixels)).toEqual([0,0,255,255]);
+});
+
+test('DSP GPU renders all pressure compositions and supports a high raster',async({page})=>{
+ const support=await page.evaluate(()=>{const gl=document.createElement('canvas').getContext('webgl2');const float=!!gl?.getExtension('EXT_color_buffer_float');gl?.getExtension('WEBGL_lose_context')?.loseContext();return {webgl:!!gl,float};});
+ test.skip(!support.webgl,'WebGL2 unavailable in this browser');
+ await installAudioMock(page);
+ const settings={...baseParameters,mode:'pressure' as const,rasterResolution:360,oscillators:[{...oscillator('oscillator-1',220),waveform:'triangle' as const}, {...oscillator('oscillator-2',330,90),waveform:'sawtooth' as const}]};
+ await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=webgl&sketch='+encodeSketch(settings));
+ await page.getByRole('button',{name:'Unmute audio'}).click();
+ const canvas=page.locator('canvas');
+ await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+ const expression=await expand(page,'expression');
+ await expect(expression).toBeVisible();
+ for(const [label,composition] of [['Separate','separated'],['Masked','organic'],['Combined','combined']] as const){
+  await selectSegment(page,'Source edges: '+label);
+  await expect(canvas).toHaveAttribute('data-pressure-composition',composition);
+  await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+ }
+ await selectSegment(page,'Color: Grayscale');await selectSegment(page,'Pressure tone: Zero crossing');
+ await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+ if(support.float){
+  await page.getByRole('button',{name:'Color Domains preset'}).click();
+  await expect(canvas).toHaveAttribute('data-plane-domain-backend','webgl-three-pass');
+  await selectSegment(page,'Propagation: Historical');
+  await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+ }
+ const waveform=await expand(page,'waveform');
+ await waveform.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await page.getByRole('option',{name:'1080 × 1080',exact:true}).click();
+ await expect(canvas).toHaveAttribute('data-internal-raster','1080x1080');
+ await expect(canvas).toHaveAttribute('data-plane-backend','webgl');
+});
+
+test('DSP explicit CPU reference caps the raster without changing saved selection',async({page})=>{
+ await installAudioMock(page);
+ const settings={...baseParameters,mode:'pressure' as const,rasterResolution:1080};
+ await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=cpu&sketch='+encodeSketch(settings));
+ const canvas=page.locator('canvas');
+ await expect(canvas).toHaveAttribute('data-plane-backend','cpu');
+ await expect(canvas).toHaveAttribute('data-internal-raster','720x720');
+ const waveform=await expand(page,'waveform');
+ await expect(waveform.getByRole('combobox',{name:'Resolution',exact:true})).toContainText('1080');
+});
