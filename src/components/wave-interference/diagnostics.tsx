@@ -5,7 +5,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import { oscillator } from '@/lib/dsp-for-artists/course';
-import { WaveInterferenceRenderer } from '@/lib/wave-interference/renderer';
+import { WaveInterferenceRenderer, type WaveFrontMode } from '@/lib/wave-interference/renderer';
 import { waveDefaults, type WaveState } from '@/lib/wave-interference/state';
 
 type Mode = 'continuous' | 'abrupt' | 'ramp';
@@ -19,13 +19,15 @@ const rampDuration = 1;
 export function WaveDiagnostics() {
   const [mode, setMode] = useState<Mode>('abrupt');
   const [frequency, setFrequency] = useState(440);
+  const [frontMode, setFrontMode] = useState<WaveFrontMode>('baseline');
+  const [rampSeconds, setRampSeconds] = useState(rampDuration);
   const [restart, setRestart] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const statusRef = useRef<HTMLOutputElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
-    const renderer = new WaveInterferenceRenderer(canvas, state);
+    const renderer = new WaveInterferenceRenderer(canvas, state, frontMode);
     const source = {
       ...oscillator('diagnostic-1', frequency),
       sourceVoiceKey: 'diagnostic:1', sourceConfidence: 1,
@@ -46,7 +48,7 @@ export function WaveDiagnostics() {
     const draw = (now: number) => {
       start ??= now;
       if (mode === 'ramp') {
-        const next = .18 * Math.min(1, (now - start) / (rampDuration * 1000));
+        const next = .18 * Math.min(1, (now - start) / (rampSeconds * 1000));
         if (next !== amplitude) {
           amplitude = next;
           renderer.setEnvironmentalSources([{ ...source, sourceAmplitude: amplitude }], 1);
@@ -58,6 +60,7 @@ export function WaveDiagnostics() {
           canvas.dataset.planeBackend ?? 'Starting',
           canvas.dataset.planeGeometryBackend,
           canvas.dataset.internalRaster,
+          canvas.dataset.waveFrontMode,
           `${((now - start) / 1000).toFixed(1)} s since restart`,
         ].filter(Boolean).join(' · ');
         lastStatus = now;
@@ -70,7 +73,7 @@ export function WaveDiagnostics() {
       observer.disconnect();
       renderer.destroy();
     };
-  }, [mode, frequency, restart]);
+  }, [mode, frequency, frontMode, rampSeconds, restart]);
 
   function selectResolution(resolution: number) {
     const url = new URL(window.location.href);
@@ -92,7 +95,7 @@ export function WaveDiagnostics() {
             <select value={mode} onChange={event => setMode(event.target.value as Mode)}>
               <option value="continuous">A — Continuous wave (prefilled)</option>
               <option value="abrupt">B — Abrupt onset</option>
-              <option value="ramp">C — 1-second amplitude ramp</option>
+              <option value="ramp">C — Gradual amplitude ramp</option>
             </select>
           </label>
           <label>Frequency{' '}
@@ -100,6 +103,18 @@ export function WaveDiagnostics() {
               {[110, 440, 1500, 4000].map(hz => <option key={hz} value={hz}>{hz} Hz</option>)}
             </select>
           </label>
+          <label>Wavefront lookup{' '}
+            <select value={frontMode} onChange={event => setFrontMode(event.target.value as WaveFrontMode)}>
+              <option value="baseline">Original</option>
+              <option value="phase">Phase continuity only</option>
+              <option value="precise">Phase + subpixel front</option>
+            </select>
+          </label>
+          {mode === 'ramp' && <label>Ramp duration{' '}
+            <select value={rampSeconds} onChange={event => setRampSeconds(Number(event.target.value))}>
+              {[.05, .1, .25, .5, 1].map(seconds => <option key={seconds} value={seconds}>{seconds * 1000} ms</option>)}
+            </select>
+          </label>}
           <Button variant="contained" onClick={() => setRestart(value => value + 1)}>Restart wave</Button>
         </Box>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: .5 }}>
@@ -111,7 +126,7 @@ export function WaveDiagnostics() {
         </Typography>
       </Box>
       <Box sx={{ flex: 1, minHeight: 0, bgcolor: '#050919' }}>
-        <canvas key={`${mode}:${frequency}:${restart}`} ref={canvasRef} aria-label="Synthetic wave visualization"
+        <canvas key={`${mode}:${frequency}:${frontMode}:${rampSeconds}:${restart}`} ref={canvasRef} aria-label="Synthetic wave visualization"
           style={{ display: 'block', width: '100%', height: '100%' }} />
       </Box>
     </Box>
