@@ -1,5 +1,5 @@
 // Experimental GPU implementation of the existing Screen/Multiply pressure field.
-type Geometry={indices:Uint16Array;fractions:Float32Array;lookupAmp:Float32Array;lookupPhase:Float32Array;lookupWaveNumber:Float32Array;lookupColorPosition?:Float32Array;phaseDistance:number;sourceX:number;sourceY:number;dx:number;dy:number;radius:number;radial:boolean;circle:boolean};
+type Geometry={indices:Uint16Array;fractions:Float32Array;lookupAmp:Float32Array;lookupPhase:Float32Array;lookupWaveNumber:Float32Array;lookupColorPosition?:Float32Array;phaseDistance:number;frontDistance?:number;sourceX:number;sourceY:number;dx:number;dy:number;radius:number;radial:boolean;circle:boolean};
 const vertex=`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
 const fragment=`#version 300 es
@@ -12,6 +12,8 @@ uniform int count,size;
 uniform bool analytic;
 uniform vec4 sources[64];
 uniform vec4 shapes[64];
+// Four front distances per uniform vector; negative means the baseline lookup.
+uniform vec4 fronts[16];
 uniform float exposure,divisor,pulse;
 uniform bool environmental,screen;
 out vec4 result;
@@ -30,6 +32,8 @@ void main(){
  vec4 b=texelFetch(history,ivec2(min(i+1,textureSize(history,0).x-1),l),0);
  vec4 h=mix(a,b,g.y);
  float amp=environmental?clamp(h.x+exposure,0.,1.):h.x;
+ float front=fronts[l/4][l%4];
+ if(front>=0.)amp*=clamp(.5+(front-(g.x+g.y))*float(size)/360.,0.,1.);
  float v=amp*cos(h.y+h.z*g.z);float w=abs(v);
  sum+=v;weight+=w;
  rgb+=w*texelFetch(palette,ivec2(int(floor(clamp(h.w,0.,1.)*1023.+.5)),0),0).rgb;
@@ -49,6 +53,7 @@ export class PlaneGpu {
  private textures:WebGLTexture[]=[];
  private cached:Geometry[]|null=null;
  private historyData=new Float32Array(0);
+ private frontData=new Float32Array(64);
  constructor(private size:number,colors:Uint32Array){
  this.canvas.width=this.canvas.height=size;
  const gl=this.canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true});
@@ -70,7 +75,7 @@ export class PlaneGpu {
  if(this.historyData.length!==width*n*4)this.historyData=new Float32Array(width*n*4);
  bands.forEach((b,l)=>{for(let i=0;i<width;i++){const j=(l*width+i)*4;this.historyData[j]=b.lookupAmp[i];this.historyData[j+1]=b.lookupPhase[i];this.historyData[j+2]=b.lookupWaveNumber[i];this.historyData[j+3]=b.lookupColorPosition?.[i]??0;}});
  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,this.textures[1]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,width,n,0,gl.RGBA,gl.FLOAT,this.historyData);
- gl.useProgram(p);gl.uniform1i(gl.getUniformLocation(p,'analytic'),Number(analytic));gl.uniform1i(gl.getUniformLocation(p,'count'),n);gl.uniform1i(gl.getUniformLocation(p,'size'),this.size);gl.uniform1i(gl.getUniformLocation(p,'environmental'),Number(environmental));gl.uniform1i(gl.getUniformLocation(p,'screen'),Number(screen));
+ gl.useProgram(p);this.frontData.fill(-1);bands.forEach((b,l)=>{this.frontData[l]=b.frontDistance??-1;});gl.uniform4fv(gl.getUniformLocation(p,'fronts[0]'),this.frontData);gl.uniform1i(gl.getUniformLocation(p,'analytic'),Number(analytic));gl.uniform1i(gl.getUniformLocation(p,'count'),n);gl.uniform1i(gl.getUniformLocation(p,'size'),this.size);gl.uniform1i(gl.getUniformLocation(p,'environmental'),Number(environmental));gl.uniform1i(gl.getUniformLocation(p,'screen'),Number(screen));
  for(const [key,value] of Object.entries({exposure,divisor,pulse}))gl.uniform1f(gl.getUniformLocation(p,key),value);
  gl.drawArrays(gl.TRIANGLES,0,3);return gl.getError()===gl.NO_ERROR&&!gl.isContextLost();
  }
