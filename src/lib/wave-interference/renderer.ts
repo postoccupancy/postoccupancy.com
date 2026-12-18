@@ -66,9 +66,15 @@ export class WaveInterferenceRenderer{
  private renderPlane(){
   const profileStart=performance.now();
   const query=new URLSearchParams(window.location.search),requested=this.state.rasterResolution||this.queryResolution||PLANE_SIZE;
-  const wantsGpu=!this.gpuFailed&&this.state.blend!=='edge'&&this.state.blend!=='colorEdge'&&(query.get('renderer')==='webgl'||(query.get('renderer')!=='cpu'&&this.state.rasterResolution>0));
-  const analytic=wantsGpu&&(this.state.rasterResolution>0||query.get('geometry')==='shader');
-  const gpuSize=analytic?requested:PLANE_SIZE,cpuSize=cpuPlaneResolution(requested);
+  const forcedCpu=query.get('renderer')==='cpu',colorDomains=this.state.blend==='colorEdge';
+  const gpuCompatible=!colorDomains&&!forcedCpu;
+  const hasBands=this.environmental?this.environmentalBands.size>0:this.bands.length>0;
+  const wantsGpu=gpuCompatible&&!this.gpuFailed&&hasBands;
+  const analytic=wantsGpu&&(this.state.rasterResolution>0||query.get('geometry')!=='texture');
+  // Only an explicit CPU selection increases CPU work. GPU failure and GPU-only
+  // presets on Color Domains fall back to the original 360 raster.
+  const cpuRequested=forcedCpu?requested:colorDomains&&this.state.rasterResolution<=720?this.state.rasterResolution:PLANE_SIZE;
+  const gpuSize=analytic?requested:PLANE_SIZE,cpuSize=cpuPlaneResolution(cpuRequested);
   if(!analytic)this.setCpuRaster(wantsGpu?PLANE_SIZE:cpuSize);
   this.fillLookups(analytic);
   const lookupEnd=performance.now();
@@ -78,7 +84,7 @@ export class WaveInterferenceRenderer{
   this.canvas.dataset.planeLayerColors=colors.map(color=>`${color>>16},${color>>8&255},${color&255}`).join('|');
   this.canvas.dataset.planeBackend='cpu';
   if(wantsGpu){
-   try{if(this.gpu&&this.gpu.canvas.width!==gpuSize){this.gpu.destroy();this.gpu=null;}this.gpu??=new PlaneGpu(gpuSize,frequencyColorLut);if(this.gpu.render(this.geometryCache,this.environmental,(this.state.exposure-25)/54,amplitudeDivisor,this.state.rmsLuminosity?this.pulseEnvelope*2:0,screen,analytic)){if(this.planeCanvas.width!==this.gpu.canvas.width)this.planeCanvas.width=this.planeCanvas.height=this.gpu.canvas.width;this.planeCanvas.getContext('2d')!.drawImage(this.gpu.canvas,0,0);this.canvas.dataset.planeBackend='webgl';this.canvas.dataset.planeGeometryBackend=analytic?'shader':'texture';this.canvas.dataset.planeLookupMs=(lookupEnd-profileStart).toFixed(2);this.canvas.dataset.planePressureMs=(performance.now()-lookupEnd).toFixed(2);this.canvas.dataset.planeEdgeMs='0';this.canvas.dataset.planeUploadMs='0';this.canvas.dataset.planeRetainedLayers=String(bands.length);return;}}catch(error){this.gpuFailed=true;this.canvas.dataset.planeGpuError=String(error);}
+   try{if(this.gpu&&this.gpu.canvas.width!==gpuSize){this.gpu.destroy();this.gpu=null;}this.gpu??=new PlaneGpu(gpuSize,frequencyColorLut);if(this.gpu.render(this.geometryCache,this.environmental,(this.state.exposure-25)/54,amplitudeDivisor,this.state.rmsLuminosity?this.pulseEnvelope*2:0,screen,analytic,this.state.blend==='edge')){if(this.planeCanvas.width!==this.gpu.canvas.width)this.planeCanvas.width=this.planeCanvas.height=this.gpu.canvas.width;this.planeCanvas.getContext('2d')!.drawImage(this.gpu.canvas,0,0);this.canvas.dataset.planeBackend='webgl';this.canvas.dataset.planeGeometryBackend=analytic?'shader':'texture';this.canvas.dataset.planeLookupMs=(lookupEnd-profileStart).toFixed(2);this.canvas.dataset.planePressureMs=(performance.now()-lookupEnd).toFixed(2);this.canvas.dataset.planeEdgeMs='0';this.canvas.dataset.planeUploadMs='0';this.canvas.dataset.planeRetainedLayers=String(bands.length);return;}throw new Error('WebGL pressure renderer could not draw the selected raster');}catch(error){this.gpuFailed=true;this.canvas.dataset.planeGpuError=String(error);this.gpu?.destroy();this.gpu=null;}
   }
   if(this.cpuRaster!==cpuSize){this.setCpuRaster(cpuSize);this.fillLookups(false);}else if(analytic)this.fillLookups(false);
   if(this.planeCanvas.width!==cpuSize)this.planeCanvas.width=this.planeCanvas.height=cpuSize;

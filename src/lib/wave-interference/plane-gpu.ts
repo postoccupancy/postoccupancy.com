@@ -1,4 +1,4 @@
-// Experimental GPU implementation of the existing Screen/Multiply pressure field.
+// GPU implementation of the Screen/Multiply and B&W Edge pressure fields.
 type Geometry={indices:Uint16Array;fractions:Float32Array;lookupAmp:Float32Array;lookupPhase:Float32Array;lookupWaveNumber:Float32Array;lookupColorPosition?:Float32Array;phaseDistance:number;frontDistance?:number;sourceX:number;sourceY:number;dx:number;dy:number;radius:number;radial:boolean;circle:boolean};
 const vertex=`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
@@ -15,7 +15,7 @@ uniform vec4 shapes[64];
 // Four front distances per uniform vector; negative means the baseline lookup.
 uniform vec4 fronts[16];
 uniform float exposure,divisor,pulse;
-uniform bool environmental,screen;
+uniform bool environmental,screen,monochromeEdge;
 out vec4 result;
 void main(){
  ivec2 p=ivec2(int(gl_FragCoord.x),size-1-int(gl_FragCoord.y));
@@ -35,10 +35,17 @@ void main(){
  float front=fronts[l/4][l%4];
  if(front>=0.)amp*=clamp(.5+(front-(g.x+g.y))*float(size)/360.,0.,1.);
  float v=amp*cos(h.y+h.z*g.z);float w=abs(v);
- sum+=v;weight+=w;
- rgb+=w*texelFetch(palette,ivec2(int(floor(clamp(h.w,0.,1.)*1023.+.5)),0),0).rgb;
+ sum+=v;
+ if(!monochromeEdge){weight+=w;rgb+=w*texelFetch(palette,ivec2(int(floor(clamp(h.w,0.,1.)*1023.+.5)),0),0).rgb;}
  }
  float n=clamp(sum/divisor,-1.,1.);
+ if(monochromeEdge){
+  // Approximate the CPU's central-difference zero-crossing coverage with local GPU derivatives.
+  float gradient=.7*(abs(dFdx(n))+abs(dFdy(n)));
+  float unit=gradient<1e-7?(n>=0.?1.:0.):clamp(.5+n/gradient,0.,1.);
+  float tone=unit*unit*(3.-2.*unit);
+  result=vec4(vec3(tone),1.);return;
+ }
  vec3 hue=weight>1e-8?rgb/weight:vec3(.5);
  float avg=(hue.r+hue.g+hue.b)/3.;
  vec3 color;
@@ -67,7 +74,7 @@ export class PlaneGpu {
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,colors.length,1,0,gl.RGBA,gl.UNSIGNED_BYTE,palette);
  ['geometry','history','palette'].forEach((n,i)=>gl.uniform1i(gl.getUniformLocation(p,n),i));
  }
- render(bands:Geometry[],environmental:boolean,exposure:number,divisor:number,pulse:number,screen:boolean,analytic=false){
+ render(bands:Geometry[],environmental:boolean,exposure:number,divisor:number,pulse:number,screen:boolean,analytic=false,monochromeEdge=false){
  const gl=this.gl,p=this.program,n=bands.length;if(gl.isContextLost()||n>64||n===0) return false;
  const width=bands[0].lookupAmp.length;if(width>gl.getParameter(gl.MAX_TEXTURE_SIZE)||n>gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))return false;
  if(analytic){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.textures[0]);if(this.cached!==bands){gl.texImage3D(gl.TEXTURE_2D_ARRAY,0,gl.RGBA32F,1,1,1,0,gl.RGBA,gl.FLOAT,null);this.cached=bands;}gl.uniform4fv(gl.getUniformLocation(p,'sources[0]'),new Float32Array(bands.flatMap(b=>[b.sourceX,b.sourceY,b.dx,b.dy])));gl.uniform4fv(gl.getUniformLocation(p,'shapes[0]'),new Float32Array(bands.flatMap(b=>[b.radius,Number(b.radial),Number(b.circle),b.phaseDistance])));}else if(this.cached!==bands){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.textures[0]);gl.texImage3D(gl.TEXTURE_2D_ARRAY,0,gl.RGBA32F,this.size,this.size,n,0,gl.RGBA,gl.FLOAT,null);
@@ -75,7 +82,7 @@ export class PlaneGpu {
  if(this.historyData.length!==width*n*4)this.historyData=new Float32Array(width*n*4);
  bands.forEach((b,l)=>{for(let i=0;i<width;i++){const j=(l*width+i)*4;this.historyData[j]=b.lookupAmp[i];this.historyData[j+1]=b.lookupPhase[i];this.historyData[j+2]=b.lookupWaveNumber[i];this.historyData[j+3]=b.lookupColorPosition?.[i]??0;}});
  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,this.textures[1]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,width,n,0,gl.RGBA,gl.FLOAT,this.historyData);
- gl.useProgram(p);this.frontData.fill(-1);bands.forEach((b,l)=>{this.frontData[l]=b.frontDistance??-1;});gl.uniform4fv(gl.getUniformLocation(p,'fronts[0]'),this.frontData);gl.uniform1i(gl.getUniformLocation(p,'analytic'),Number(analytic));gl.uniform1i(gl.getUniformLocation(p,'count'),n);gl.uniform1i(gl.getUniformLocation(p,'size'),this.size);gl.uniform1i(gl.getUniformLocation(p,'environmental'),Number(environmental));gl.uniform1i(gl.getUniformLocation(p,'screen'),Number(screen));
+ gl.useProgram(p);this.frontData.fill(-1);bands.forEach((b,l)=>{this.frontData[l]=b.frontDistance??-1;});gl.uniform4fv(gl.getUniformLocation(p,'fronts[0]'),this.frontData);gl.uniform1i(gl.getUniformLocation(p,'analytic'),Number(analytic));gl.uniform1i(gl.getUniformLocation(p,'count'),n);gl.uniform1i(gl.getUniformLocation(p,'size'),this.size);gl.uniform1i(gl.getUniformLocation(p,'environmental'),Number(environmental));gl.uniform1i(gl.getUniformLocation(p,'screen'),Number(screen));gl.uniform1i(gl.getUniformLocation(p,'monochromeEdge'),Number(monochromeEdge));
  for(const [key,value] of Object.entries({exposure,divisor,pulse}))gl.uniform1f(gl.getUniformLocation(p,key),value);
  gl.drawArrays(gl.TRIANGLES,0,3);return gl.getError()===gl.NO_ERROR&&!gl.isContextLost();
  }

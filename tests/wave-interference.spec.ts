@@ -120,10 +120,43 @@ test('Plane Waves resolution selector resizes the CPU raster without remounting 
  await page.getByRole('option',{name:'540 × 540',exact:true}).click();
  await expect(canvas).toHaveAttribute('data-internal-raster','540x540');
  await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
+ await expect(page.getByRole('option',{name:'2160 × 2160 (GPU)',exact:true})).toBeDisabled();
+ await page.keyboard.press('Escape');
+ await page.getByRole('combobox',{name:'Blend',exact:true}).click();
+ await page.getByRole('option',{name:'Screen',exact:true}).click();
+ await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
  await page.getByRole('option',{name:'2160 × 2160 (GPU)',exact:true}).click();
  await expect(canvas).toHaveAttribute('data-internal-raster','720x720');
  await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
  await page.getByRole('option',{name:'Auto (URL/default)',exact:true}).click();
  await expect(canvas).toHaveAttribute('data-internal-raster','360x360');
  expect(await canvas.evaluate(node=>(node as HTMLCanvasElement & {token?:string}).token)).toBe('same');
+});
+
+test.describe('GPU B&W Edge',()=>{
+ test.use({launchOptions:{args:['--enable-unsafe-swiftshader']}});
+ test('renders monochrome zero-crossings on WebGL at selected resolution',async({page})=>{
+  await installMocks(page);
+  await page.routeWebSocket('wss://rf.postoccupancy.com',()=>{});
+  await page.goto('/instruments/wave-interference?renderer=webgl&geometry=shader&frames=60');
+  const supported=await page.evaluate(()=>{const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl2');if(!gl)return false;gl.getExtension('WEBGL_lose_context')?.loseContext();return true});
+  test.skip(!supported,'WebGL2 unavailable');
+  await page.getByRole('combobox',{name:'Input',exact:true}).click();
+  await page.getByRole('option',{name:'Audio Input',exact:true}).click();
+  await page.getByRole('button',{name:'Start audio'}).click();
+  await page.getByRole('combobox',{name:'Blend',exact:true}).click();
+  await page.getByRole('option',{name:'B&W Edge',exact:true}).click();
+  await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
+  await page.getByRole('option',{name:'540 × 540',exact:true}).click();
+  const canvas=page.getByLabel('Wave Interference visualization');
+  await expect(canvas).toHaveAttribute('data-plane-backend','webgl',{timeout:15000});
+  await expect(canvas).toHaveAttribute('data-plane-geometry-backend','shader');
+  await expect(canvas).toHaveAttribute('data-internal-raster','540x540');
+  await expect.poll(()=>canvas.evaluate(node=>{
+   const c=node as HTMLCanvasElement,ctx=c.getContext('2d')!,side=Math.min(c.width,c.height),data=ctx.getImageData(Math.floor((c.width-side)/2),Math.floor((c.height-side)/2),side,side).data;
+   let dark=0,light=0,chromatic=0;
+   for(let i=0;i<data.length;i+=16){if(data[i]<16)dark++;if(data[i]>239)light++;if(Math.max(data[i],data[i+1],data[i+2])-Math.min(data[i],data[i+1],data[i+2])>2)chromatic++}
+   return dark>100&&light>100&&chromatic<200;
+  }),{timeout:15000}).toBe(true);
+ });
 });
