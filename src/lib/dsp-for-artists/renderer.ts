@@ -1028,6 +1028,9 @@ export class WorkshopRenderer implements DspRendererContract {
   private waveformOrigin: {now: number; time: number} | undefined;
   private readonly skipPressureField =
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('pressureWaveformOnly') === '1';
+  private readonly waveformExperiment=typeof window!=='undefined'?new URLSearchParams(window.location.search).get('waveform'):null;
+  private lastWaveformDraw=0;
+  private waveformDrawCount=0;
   private waveformTick = -1;
   private waveformPeriod = 0;
   private waveformInvalidated = true;
@@ -1045,18 +1048,23 @@ export class WorkshopRenderer implements DspRendererContract {
     const origin = waveformHeight ? this.waveformOrigin : undefined;
     if (!origin) this.waveformOrigin = undefined;
     const tick = origin ? Math.floor((now - origin.now) / interval) : -1;
-    const refreshWaveform = !!origin && (tick !== this.waveformTick || this.waveformInvalidated);
     const plane = p.mode === 'pressure';
     const animatedPressure=plane&&this.plane.canGpu(p)&&!!this.frame;
     const due=animatedPressure&&now+.5>=this.nextPressureFrame;
     if(due)this.nextPressureFrame=nextFrameDeadline(now,this.nextPressureFrame);
     if(!animatedPressure)this.nextPressureFrame=0;
     const refreshField=this.dirty||due;
+    // Keep the saved interval as the reference. Display mode samples the same
+    // simulation time as the field; freeze mode retains the strip's layout.
+    const displayWaveform=this.waveformExperiment==='display'||(this.waveformExperiment!=='freeze'&&interval<=1000/60);
+    const frozenWaveform=this.waveformExperiment==='freeze';
+    const refreshWaveform=!!origin&&(this.waveformInvalidated||(!frozenWaveform&&(displayWaveform?(animatedPressure?refreshField:true):tick!==this.waveformTick)));
     if (!refreshField && !refreshWaveform) return;
     this.dirty = false;
     this.waveformInvalidated = false;
     this.waveformTick = tick;
-    const sampleTime = origin ? origin.time + tick * interval / 1000 * PLANE_PLAYBACK_RATE : this.plane.time;
+    const sampleTime = origin ? origin.time+(displayWaveform?now-origin.now:tick*interval)/1000*PLANE_PLAYBACK_RATE : this.plane.time;
+    this.canvas.dataset.waveformMode=frozenWaveform?'freeze':displayWaveform?'display':'interval';
     const size = this.rasterSize(waveformHeight);
     const sources = visualSources(p);
     this.canvas.dataset.layerDirections=sources.map((source,index)=>layerDirectionDegrees(source.direction,index,sources.length,p)).join(',');this.canvas.dataset.layerOrigins=sources.map((_,index)=>{const origin=layerOrigin(index,sources.length,p);return`${origin.x.toFixed(2)}:${origin.y.toFixed(2)}`}).join(',');
@@ -1071,8 +1079,11 @@ export class WorkshopRenderer implements DspRendererContract {
           : this.plane.time+Math.max(0,Math.min(100,now-this.lastFrameArrival))/1000*PLANE_PLAYBACK_RATE
         : origin&&!refreshWaveform ? origin.time+(now-origin.now)/1000*PLANE_PLAYBACK_RATE : sampleTime;
       const started=performance.now();
-      this.renderPressure(p, size, waveformHeight, fieldTime, false, refreshWaveform&&!animatedPressure);
-      if(refreshWaveform&&animatedPressure)this.renderPressure(p,size,waveformHeight,sampleTime,true,true);
+      const inlineSlice=refreshWaveform&&!animatedPressure;
+      this.renderPressure(p, size, waveformHeight, fieldTime, false, inlineSlice);
+      this.canvas.dataset.pressureFieldMs=(performance.now()-started).toFixed(2);
+      if(inlineSlice)this.recordWaveform(now,performance.now()-started);
+      if(refreshWaveform&&animatedPressure)this.drawWaveform(p,size,waveformHeight,sampleTime,now);
       if(this.canvas.dataset.planeBackend!==this.plane.backend)this.canvas.dataset.planeBackend=this.plane.backend;
       this.canvas.dataset.pressureComposition=p.pressureComposition;
       this.canvas.dataset.planeGeometryBackend=this.plane.backend==='webgl'?'shader':'cpu';
@@ -1095,7 +1106,7 @@ export class WorkshopRenderer implements DspRendererContract {
       else this.renderSpectrum(size, waveformHeight);
     }
     if (refreshWaveform && !drawPressureField) {
-      this.renderPressure(p, size, waveformHeight, sampleTime, true, true);
+      this.drawWaveform(p,size,waveformHeight,sampleTime,now);
     }
     if (!origin) {
       delete this.canvas.dataset.waveformSources;
@@ -1103,6 +1114,19 @@ export class WorkshopRenderer implements DspRendererContract {
     }
   }
   destroy(){this.plane.destroy();this.fftRaster.width=this.fftRaster.height=this.historyRaster.width=this.historyRaster.height=0;}
+
+  private recordWaveform(now:number,ms:number){
+    this.canvas.dataset.waveformMs=ms.toFixed(2);
+    this.canvas.dataset.waveformFrameIntervalMs=this.lastWaveformDraw?(now-this.lastWaveformDraw).toFixed(2):'0';
+    this.lastWaveformDraw=now;
+    this.canvas.dataset.waveformCount=String(++this.waveformDrawCount);
+  }
+
+  private drawWaveform(parameters:DspParameters,size:number,height:number,time:number,now:number){
+    const started=performance.now();
+    this.renderPressure(parameters,size,height,time,true,true);
+    this.recordWaveform(now,performance.now()-started);
+  }
 
   private renderPressure(parameters: DspParameters, size: number, waveformHeight: number, time: number, sliceOnly: boolean, refreshSlice: boolean) {
     const calibration = parameters.pressureScale === 'calibrated' ? this.calibration : null;

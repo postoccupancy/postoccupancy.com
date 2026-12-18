@@ -736,3 +736,21 @@ test('DSP explicit CPU reference caps the raster without changing saved selectio
  const waveform=await expand(page,'waveform');
  await expect(waveform.getByRole('combobox',{name:'Resolution',exact:true})).toContainText('1080');
 });
+
+
+test('DSP waveform timing experiments preserve the field and expose separate counters',async({page})=>{
+ await installAudioMock(page);
+ const settings={...baseParameters,mode:'pressure' as const,rasterResolution:360,waveformInterval:50,waveformInSketch:true};
+ for(const mode of ['display','freeze'] as const){
+  await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=webgl&waveform='+mode+'&sketch='+encodeSketch(settings));
+  const canvas=page.locator('canvas');
+  await expect(canvas).toHaveAttribute('data-waveform-mode',mode);
+  await expect.poll(async()=>Number(await canvas.getAttribute('data-waveform-count'))).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  const start=Number(await canvas.getAttribute('data-waveform-count'));
+  const field=Number(await canvas.getAttribute('data-render-count'));
+  await expect.poll(async()=>Number(await canvas.getAttribute('data-render-count'))).toBeGreaterThan(field+3);
+  if(mode==='display')await expect.poll(async()=>Number(await canvas.getAttribute('data-waveform-count'))).toBeGreaterThan(start);
+  else expect(Number(await canvas.getAttribute('data-waveform-count'))).toBe(start);
+ }
+});
