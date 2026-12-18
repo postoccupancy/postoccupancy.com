@@ -1,4 +1,15 @@
-import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';import {decodeWaveState,encodeWaveState,rendererParameters,waveDefaults,wavePresets} from '../src/lib/wave-interference/state';import {analysisDeltaSeconds,fftReferenceBands,fftRelativeBands,waveAnalysisFrame,wavePrehistory,waveFrontCoverage} from '../src/lib/wave-interference/renderer';
+import {expect,test,type Page,type WebSocketRoute} from '@playwright/test';
+import {queryPlaneResolution,validatePlaneResolution,cpuPlaneResolution} from '../src/lib/plane-resolution';
+import {decodeWaveState,encodeWaveState,rendererParameters,waveDefaults,wavePresets} from '../src/lib/wave-interference/state';import {analysisDeltaSeconds,fftReferenceBands,fftRelativeBands,waveAnalysisFrame,wavePrehistory,waveFrontCoverage} from '../src/lib/wave-interference/renderer';
+
+test('stress raster is explicit, GPU-only and not a saved resolution',()=>{
+ expect(queryPlaneResolution(new URLSearchParams('renderer=webgl&benchmark=1&resolution=3840'))).toBe(3840);
+ expect(queryPlaneResolution(new URLSearchParams('renderer=webgl&resolution=3840'))).toBe(0);
+ expect(queryPlaneResolution(new URLSearchParams('renderer=cpu&benchmark=1&resolution=3840'))).toBe(0);
+ expect(queryPlaneResolution(new URLSearchParams('renderer=webgl&benchmark=1&resolution=2160'))).toBe(2160);
+ expect(validatePlaneResolution(3840)).toBe(0);
+ expect(cpuPlaneResolution(3840)).toBe(720);
+});
 
 async function installMocks(page:Page){await page.addInitScript(()=>{
  const metrics={contexts:0,streams:0,trackStops:0,splitterOutputs:[] as number[],constraints:null as MediaStreamConstraints|null};
@@ -75,6 +86,9 @@ test('synthetic wave diagnostics restart and change source without opening audio
   await expect.poll(async () => Number(await canvas.getAttribute('data-plane-simulation-seconds'))).toBeLessThan(1);
   const metrics = await page.evaluate(() => (window as typeof window & {__waveMetrics: {contexts: number; streams: number}}).__waveMetrics);
   expect(metrics).toMatchObject({contexts: 0, streams: 0});
+  await page.getByRole('button',{name:'Maximum load'}).click();
+  await expect(canvas).toHaveAttribute('data-plane-retained-layers','8');
+  await expect(page.getByLabel('Test',{exact:true})).toHaveValue('continuous');
 });
 
 test('wavefront interpolation preserves phase and separates the amplitude discontinuity from pixel coverage', () => {
@@ -120,8 +134,8 @@ test('Plane Waves resolution selector resizes the CPU raster without remounting 
  await page.getByRole('option',{name:'540 × 540',exact:true}).click();
  await expect(canvas).toHaveAttribute('data-internal-raster','540x540');
  await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
- await expect(page.getByRole('option',{name:'2160 × 2160 (GPU)',exact:true})).toBeEnabled();
- await page.getByRole('option',{name:'2160 × 2160 (GPU)',exact:true}).click();
+ await expect(page.getByRole('option',{name:'2160 × 2160',exact:true})).toBeEnabled();
+ await page.getByRole('option',{name:'2160 × 2160',exact:true}).click();
  await expect(canvas).toHaveAttribute('data-internal-raster','720x720');
  await page.getByRole('combobox',{name:'Resolution',exact:true}).click();
  await page.getByRole('option',{name:'Auto',exact:true}).click();

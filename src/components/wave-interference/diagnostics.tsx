@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
+import { Benchmark } from '@/components/rendering/benchmark';
+import { planeResolutions, benchmarkPlaneResolutions } from '@/lib/plane-resolution';
 import { oscillator } from '@/lib/dsp-for-artists/course';
 import { WaveInterferenceRenderer, type WaveFrontMode } from '@/lib/wave-interference/renderer';
 import { waveDefaults, type WaveState } from '@/lib/wave-interference/state';
@@ -13,7 +15,7 @@ const state: WaveState = {
   ...waveDefaults, visualization: 'plane', geometry: 'rings', arrangement: 'line',
   layers: 1, smoothOnset: false, xSpacing: 0, ySpacing: 0, rmsLuminosity: false, exposure: 25, blend: 'screen',
 };
-const resolutions = [360, 540, 720, 1080, 1440, 2160];
+const resolutions = [...planeResolutions, ...benchmarkPlaneResolutions];
 const rampDuration = 1;
 
 export function WaveDiagnostics() {
@@ -24,21 +26,33 @@ export function WaveDiagnostics() {
   const [frontMode, setFrontMode] = useState<WaveFrontMode>('baseline');
   const [rampSeconds, setRampSeconds] = useState(rampDuration);
   const [restart, setRestart] = useState(0);
+  const [benchmark, setBenchmark] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const statusRef = useRef<HTMLOutputElement>(null);
 
+  useEffect(()=>{
+    let cancelled=false;
+    queueMicrotask(()=>{if(!cancelled)setBenchmark(new URLSearchParams(window.location.search).get('benchmark')==='1')});
+    return ()=>{cancelled=true};
+  },[]);
+
   useEffect(() => {
     const canvas = canvasRef.current!;
-    const renderer = new WaveInterferenceRenderer(canvas, {...state, blend, layers: sourceCount, xSpacing: sourceCount===2?160:0, smoothOnset: mode === 'ramp'}, frontMode, rampSeconds);
+    const renderer = new WaveInterferenceRenderer(canvas, {...state, blend, layers: sourceCount, arrangement: sourceCount>2?'circle':'line', circleRadius:160, xSpacing: sourceCount===2?160:0, smoothOnset: mode === 'ramp'}, frontMode, rampSeconds);
     const source = {
       ...oscillator('diagnostic-1', frequency),
       sourceVoiceKey: 'diagnostic:1', sourceConfidence: 1,
       sourceAmplitude: .18,
     };
     const second = {...source, ...oscillator('diagnostic-2', Math.min(6000,frequency*3.25)), sourceVoiceKey:'diagnostic:2', sourceAmplitude:.18};
-    renderer.setEnvironmentalSources(sourceCount===2?[source,second]:[source], sourceCount);
-    // At 24 virtual units/s the 255-unit maximum radial travel is under 11s.
-    if (mode === 'continuous') renderer.primeConstantHistory(15);
+    const frequencies = [1, 1.5, 2, 3, 4, 6, 8, 12];
+    const many = frequencies.slice(0,sourceCount).map((ratio,index)=>({
+      ...source, ...oscillator(`diagnostic-${index+1}`,Math.min(6000,frequency*ratio)),
+      sourceVoiceKey:`diagnostic:${index+1}`,
+    }));
+    renderer.setEnvironmentalSources(sourceCount>2?many:sourceCount===2?[source,second]:[source], sourceCount);
+    // Prefill every propagation path, including the displaced eight-source circle.
+    if (mode === 'continuous') renderer.primeConstantHistory(sourceCount>2?25:15);
     const measure = () => {
       const rect = canvas.getBoundingClientRect();
       renderer.resize(rect.width, rect.height, devicePixelRatio || 1);
@@ -77,6 +91,7 @@ export function WaveDiagnostics() {
     url.searchParams.set('geometry', 'shader');
     url.searchParams.set('resolution', String(resolution));
     url.searchParams.set('frames', '60');
+    if (resolution>2160) {url.searchParams.set('benchmark','1');setBenchmark(true);}
     window.history.replaceState(window.history.state, '', url);
     setRestart(value => value + 1);
   }
@@ -106,6 +121,7 @@ export function WaveDiagnostics() {
             <select value={sourceCount} onChange={event => setSourceCount(Number(event.target.value))}>
               <option value={1}>1</option>
               <option value={2}>2 (overlapping)</option>
+              <option value={8}>8 (maximum)</option>
             </select>
           </label>
           <label>Frequency{' '}
@@ -125,6 +141,7 @@ export function WaveDiagnostics() {
               {[.05, .1, .25, .5, 1].map(seconds => <option key={seconds} value={seconds}>{seconds * 1000} ms</option>)}
             </select>
           </label>}
+          <Button size="small" onClick={()=>{setMode('continuous');setSourceCount(8);setFrontMode('precise');setFrequency(110);setBlend('colorEdge');setRestart(value=>value+1)}}>Maximum load</Button>
           <Button variant="contained" onClick={() => setRestart(value => value + 1)}>Restart wave</Button>
         </Box>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: .5 }}>
@@ -135,9 +152,10 @@ export function WaveDiagnostics() {
           <output ref={statusRef} data-testid="diagnostic-status" aria-live="off">Starting renderer</output>
         </Typography>
       </Box>
-      <Box sx={{ flex: 1, minHeight: 0, bgcolor: '#050919' }}>
+      <Box sx={{ flex: 1, minHeight: 0, position: 'relative', bgcolor: '#050919' }}>
         <canvas key={`${mode}:${frequency}:${frontMode}:${rampSeconds}:${restart}:${blend}:${sourceCount}`} ref={canvasRef} aria-label="Synthetic wave visualization"
           style={{ display: 'block', width: '100%', height: '100%' }} />
+        {benchmark&&<Benchmark canvasRef={canvasRef}/>}
       </Box>
     </Box>
   );

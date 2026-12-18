@@ -761,3 +761,12 @@ test('DSP defaults to display-synchronized waveform timing without changing expl
  expect({...baseParameters,...decodeSketch(encodeSketch({...baseParameters,waveformInterval:50}))}.waveformInterval).toBe(50);
  expect({...baseParameters,...decodeSketch(encodeSketch(baseParameters))}.waveformInterval).toBe(16);
 });
+
+test('DSP maximum benchmark fixture loads nine oscillators without persisting lesson changes',async({page})=>{
+ await installAudioMock(page);
+ await page.goto('/lab/dsp-for-artists/interference-patterns?renderer=cpu&resolution=360&benchmark=1&load=maximum');
+ await expect(page.getByRole('combobox',{name:'Oscillator count'})).toHaveText('9');
+ await expect(page.locator('canvas')).toHaveAttribute('data-pressure-composition','domains');
+ await expect(page.getByRole('button',{name:'Run 60s benchmark'})).toBeVisible();
+ expect(await page.evaluate(()=>sessionStorage.getItem('dsp-for-artists:v6:lessons'))).toBeNull();
+});

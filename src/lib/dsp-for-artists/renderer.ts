@@ -1,6 +1,6 @@
 import { nextFrameDeadline } from '../rendering/webgl-field';
 import { WorkshopPressureGpu, type PressureGpuLayer } from './pressure-gpu';
-import { AdaptivePlaneResolution, cpuPlaneResolution, validatePlaneResolution } from '../plane-resolution';
+import { AdaptivePlaneResolution, cpuPlaneResolution, queryPlaneResolution } from '../plane-resolution';
 import { pressureClockRate, pressureVisualFrequency, referenceFieldMeters, soundSpeedMetersPerSecond } from './pressure-motion';
 import { emissionFrequencyColor, PressureDomains, zeroCrossingCoverage } from './pressure-domains';
 import { PressureHistory, emissionAmplitude } from './pressure-history';
@@ -989,7 +989,7 @@ export class WorkshopRenderer implements DspRendererContract {
   private autoGpu=new AdaptivePlaneResolution(2160,720,1000/60,true);
   private autoDomains=new AdaptivePlaneResolution(2160,720,1000/60,true);
   private autoCpu=new AdaptivePlaneResolution(720,360,1000/60,false);
-  private queryResolution=typeof window!=='undefined'?validatePlaneResolution(Number(new URLSearchParams(window.location.search).get('resolution'))):0;
+  private queryResolution=typeof window!=='undefined'?queryPlaneResolution(new URLSearchParams(window.location.search)):0;
 
   constructor(private canvas:HTMLCanvasElement,parameters:DspParameters,private presentation=false){this.parameters=parameters;this.context=canvas.getContext('2d',{alpha:false})!;}
   setParameters(parameters:DspParameters){

@@ -4,6 +4,14 @@ export const cpuPlaneResolutionLimit = 720;
 export function validatePlaneResolution(value: unknown): number {
   return typeof value === 'number' && planeResolutions.some(size => size === value) ? value : 0;
 }
+/** Explicit GPU stress-test rungs; not persisted or offered by the normal resolution selector. */
+export const benchmarkPlaneResolutions = [2880, 3840, 4320] as const;
+export function queryPlaneResolution(query: URLSearchParams): number {
+  const size = Number(query.get('resolution'));
+  if (query.get('benchmark') === '1' && query.get('renderer') === 'webgl'
+    && benchmarkPlaneResolutions.some(raster => raster === size)) return size;
+  return validatePlaneResolution(size);
+}
 export function cpuPlaneResolution(value: number): number {
   return Math.min(value || 360, cpuPlaneResolutionLimit);
 }
